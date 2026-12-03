@@ -1,0 +1,6 @@
+{
+  "name": "tg-draft",
+  "version": "0.1.0",
+  "description": "Telegram draft preview pane: shows each pending TG draft as the chat would, with Send / Regenerate / Cancel",
+  "types": "./types/index.d.ts"
+}

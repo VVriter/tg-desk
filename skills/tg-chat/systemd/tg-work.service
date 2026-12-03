@@ -1,0 +1,12 @@
+[Unit]
+Description=Work Telegram chats -> local copy for Claude (read-only, nothing leaves the machine)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/tmp
+# Adjust the two paths if uv or the skill live elsewhere (%h = your home directory).
+ExecStart=%h/.local/bin/uv run -q --with telethon>=1.40 python -I %h/.claude/skills/tg-chat/scripts/tgwork.py sync
+TimeoutStartSec=600
+Nice=10
+OOMScoreAdjust=200

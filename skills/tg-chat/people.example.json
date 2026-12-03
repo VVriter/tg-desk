@@ -1,0 +1,5 @@
+{
+  "олена": {"acc": "personal", "id": 1000001, "note": "Олена Коваль, PM", "role": "pm"},
+  "марко": {"acc": "personal", "id": 1000002, "note": "Марко, бекенд", "role": "backend"},
+  "оксана": {"acc": "work", "id": 1000003, "note": "Оксана Мельник, клієнтка", "client": true, "tz": "Europe/Warsaw"}
+}

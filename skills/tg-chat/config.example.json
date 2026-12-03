@@ -1,0 +1,20 @@
+{
+  "accounts": {
+    "personal": {"session": "personal.session", "label": "особистий"},
+    "work": {"session": "work.session", "label": "робочий", "scope": "studio"}
+  },
+  "scopes": {
+    "job": {
+      "folder": "Робота",
+      "keywords": "acme|\\bproj-\\d+",
+      "cwd": ["/code/acme"],
+      "tickets": true
+    },
+    "studio": {
+      "folder": "Студія",
+      "keywords": "example studio",
+      "cwd": ["/code/studio"]
+    }
+  },
+  "ticket_prefixes": ["PROJ"]
+}

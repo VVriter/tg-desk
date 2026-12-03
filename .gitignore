@@ -1,0 +1,21 @@
+# Telegram sessions and credentials: never commit
+*.session
+*.session-journal
+.env
+*.env
+.env.*
+telegram.env
+
+# the real contacts book and local config
+people.local.json
+people.json
+config.json
+
+# build / cache
+node_modules/
+__pycache__/
+*.pyc
+*.log
+
+# generated type definitions of the plugin API
+.claude-plugin/types/

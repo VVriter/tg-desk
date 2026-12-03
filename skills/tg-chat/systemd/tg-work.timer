@@ -1,0 +1,9 @@
+[Unit]
+Description=Sync work Telegram chats every 10 min, 07:00-23:59 Kyiv
+
+[Timer]
+OnCalendar=*-*-* 07..23:00/10:00 Europe/Kyiv
+Persistent=false
+
+[Install]
+WantedBy=timers.target
