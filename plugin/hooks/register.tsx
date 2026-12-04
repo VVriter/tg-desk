@@ -83,8 +83,8 @@ async function uvEnv($: any): Promise<string> {
   try { return text(await $.env.get('UV')) } catch { return '' }
 }
 
-// Where the tg-chat skill's scripts (tg.py, tgwork.py) live: $TG_CHAT_SCRIPTS, else the skill beside this
-// plugin (the layout of the repository), else the skill installed in ~/.claude/skills.
+// Where the tg-chat skill's scripts (tg.py, tgwork.py) live: $TG_CHAT_SCRIPTS, else the skill this plugin
+// carries (skills/tg-chat), else one beside the plugin, else the skill installed in ~/.claude/skills.
 let scriptsDir = ''
 async function scripts($: any): Promise<{ tg: string; work: string }> {
   if (!scriptsDir) {
@@ -93,7 +93,7 @@ async function scripts($: any): Promise<{ tg: string; work: string }> {
     else {
       try { if (!root) root = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT ?? '' } catch { /* no root */ }
       const home = await homeDir($)
-      const candidates = [root ? `${root}/../skills/tg-chat/scripts` : '', home ? `${home}/.claude/skills/tg-chat/scripts` : ''].filter(Boolean)
+      const candidates = [root ? `${root}/skills/tg-chat/scripts` : '', root ? `${root}/../skills/tg-chat/scripts` : '', home ? `${home}/.claude/skills/tg-chat/scripts` : ''].filter(Boolean)
       for (const c of candidates) {
         try {
           if ((await $.process.run(['test', '-f', `${c}/tg.py`], { cwd: '/tmp', timeoutMs: 5000 })).exitCode === 0) { scriptsDir = c; break }
@@ -335,13 +335,30 @@ let inboxTimer: any = null
 // When a chat's button was pressed: «чекаю драфт…» gives way after 5 minutes.
 const busySince = new Map<string, number>()
 
-async function loadInbox($: any): Promise<void> {
+let syncing = false
+let syncedAt = 0
+/** tgwork.py sync: refreshes the local copy of the work chats (read-only), then reloads the inbox. */
+async function syncWork($: any): Promise<void> {
+  if (syncing || Date.now() - syncedAt < 10 * 60e3) return
+  syncing = true; syncedAt = Date.now()
+  try {
+    const uv = await findUv($)
+    const { work } = await scripts($)
+    const r = await $.process.run([uv, 'run', '-q', '--with', 'telethon>=1.40', 'python', '-I', work, 'sync'], { cwd: '/tmp', timeoutMs: 5 * 60e3 })
+    if (r.exitCode === 0) await loadInbox($, true)
+  } catch { /* the next load tries again after 10 minutes */ }
+  syncing = false
+}
+
+async function loadInbox($: any, again = false): Promise<void> {
   try {
     const { work } = await scripts($)
     const r = await $.process.run(['python3', '-I', work, 'waiting', '--json', '--cwd', sessionCwd || '/'], { cwd: '/tmp', timeoutMs: 20000 })
     if (r.exitCode !== 0) throw new Error((r.stderr || r.stdout || `код ${r.exitCode}`).trim().split('\n').slice(-1)[0])
     const d = JSON.parse(r.stdout || '{}')
     await update($, inbox, (x): Inbox => ({ ...x, state: 'ok', error: undefined, at: Date.now(), synced: d.synced, scope: d.scope, scopeTitle: d.scopeTitle, items: d.items ?? [] }))
+    // No timer keeps the copy fresh (or it is the first run): the pane syncs it itself, at most every 10 minutes.
+    if (!again && Date.now() - Number(d.synced ?? 0) * 1000 > 12 * 60e3) void syncWork($)
   } catch (err) {
     await update($, inbox, (x): Inbox => ({ ...x, state: 'error', error: String((err as Error)?.message ?? err).slice(0, 140), at: Date.now() }))
   }
@@ -949,6 +966,7 @@ export const register: Register = on => {
             <Box flexDirection="column" paddingX={1} paddingY={1}>
               <Text color={C.sent}>Ніхто не чекає на відповідь ✓</Text>
               <Text color={C.sub}>Драфти з'являться тут, коли попросиш Claude відповісти.</Text>
+              <Text color={C.sub}>Сюди потрапляють чати з папки Telegram «Робота» (назву й сфери задає config.json) і всі чати окремого робочого акаунта.</Text>
             </Box>
           ) : null}
           {ib.items.map(i => {

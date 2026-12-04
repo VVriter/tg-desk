@@ -59,7 +59,7 @@ own dark theme.
 
 | Variable | Meaning |
 | --- | --- |
-| `TG_CHAT_SCRIPTS` | Folder with `tg.py` and `tgwork.py`. Default: `../skills/tg-chat/scripts` beside this plugin, then `~/.claude/skills/tg-chat/scripts`. |
+| `TG_CHAT_SCRIPTS` | Folder with `tg.py` and `tgwork.py`. Default: `skills/tg-chat/scripts` inside this plugin, then `~/.claude/skills/tg-chat/scripts`. |
 | `UV` | Path to `uv`, when it is not on the mod's `PATH`. |
 | `FFMPEG` | Path to `ffmpeg` for thumbnails, when it is not on `PATH`. |
 | `TG_DRAFT_BROWSER` | WSL only: open images, PDF, video and text in this browser instead of the default app. |

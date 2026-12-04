@@ -23,7 +23,7 @@ The repository has two parts:
 | Folder | What it is |
 | --- | --- |
 | `plugin/` | `tg-draft`, a Claude Code mod: the pane, the `mcp__tg-draft__show` tool and the `/tg-draft` command. |
-| `skills/tg-chat/` | `tg-chat`, a Claude Code skill: instructions for Claude plus `tg.py` (read and send with your own account through Telethon) and `tgwork.py` (a local, read-only copy of your work chats for the inbox). |
+| `plugin/skills/tg-chat/` | `tg-chat`, a Claude Code skill: instructions for Claude plus `tg.py` (read and send with your own account through Telethon) and `tgwork.py` (a local, read-only copy of your work chats for the inbox). |
 
 1. You ask Claude to answer a chat, or press **Draft reply** in the inbox.
 2. Claude reads the chat with `tg.py`, writes a draft and shows it in the pane.
@@ -34,11 +34,11 @@ The repository has two parts:
 
 You need Claude Code with mod support, Python 3.10+ and [uv](https://docs.astral.sh/uv/). `ffmpeg` (thumbnails, voice) and Telegram Premium (voice transcripts) are optional.
 
-1. Install the skill and load the mod: link the skill, add the `plugin/` folder to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`, and start a session.
+1. Install the plugin. At the prompt of a Claude Code session:
 
-       ln -s "$PWD/skills/tg-chat" ~/.claude/skills/tg-chat
+       /plugin install tg-draft --marketplace VVriter/tg-draft
 
-       { "env": { "CLAUDE_CODE_PLUGIN_DIRS": "/path/to/tg-draft/plugin" } }
+   Or from a shell: `claude plugin install tg-draft --marketplace VVriter/tg-draft`. The plugin carries the pane and the `tg-chat` skill, nothing else to copy.
 
 2. Connect your first account. On the first start the pane opens by itself and walks you through it:
    - **Keys**: paste `api_id` and `api_hash` from <https://my.telegram.org> ("API development tools"). Once for all accounts.
@@ -49,9 +49,7 @@ You need Claude Code with mod support, Python 3.10+ and [uv](https://docs.astral
 
 3. Ask Claude to answer someone in Telegram, or run `/tg-draft` to see who is waiting.
 
-4. Optional, for the inbox: say which chats are work and keep the local copy fresh. See [docs/configuration.md](docs/configuration.md).
-
-       uv run -q --with "telethon>=1.40" python -I skills/tg-chat/scripts/tgwork.py sync
+4. The inbox fills by itself: the pane keeps a local, read-only copy of your work chats and refreshes it every 10 minutes. Which chats count as work is set by a Telegram folder, see [docs/configuration.md](docs/configuration.md).
 
 The session file gives full access to your Telegram account. Keep `~/.config/tg-chat` private.
 

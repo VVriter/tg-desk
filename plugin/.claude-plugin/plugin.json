@@ -1,6 +1,11 @@
 {
   "name": "tg-draft",
-  "version": "0.1.0",
-  "description": "Telegram draft preview pane: shows each pending TG draft as the chat would, with Send / Regenerate / Cancel",
-  "types": "./types/index.d.ts"
+  "version": "0.2.0",
+  "description": "Answer Telegram from Claude Code: a pane shows each draft as Telegram will, you press Send; accounts connect by QR code",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "VVriter"
+  },
+  "repository": "https://github.com/VVriter/tg-draft",
+  "license": "MIT"
 }
