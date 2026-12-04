@@ -37,6 +37,15 @@ being the approval), **Не треба** (hidden until a new message comes) and
 unfolds every waiting message in full with its time. A draft sent to a chat
 takes it off the list. The list reloads every 3 minutes and on ↻.
 
+**Accounts** (`/tg-accounts`, or «⚙ акаунти» in the inbox header): the
+Telegram accounts of the skill, each with its state (connected as whom, not
+connected, session no longer active). **Підключити за QR** runs
+`tg.py login --qr --json` as a held child process and draws its QR code in the
+pane with half-block characters, black on white; the code renews itself, and a
+2FA cloud password, if Telegram asks for one, is typed in the pane and written
+to the child's stdin only. **+ Додати акаунт**, **Вийти** and **Прибрати**
+call `tg.py account-add / logout / account-remove`; the last two ask twice.
+
 When the terminal does not announce 24-bit colour (`COLORTERM`), the pane uses
 exact xterm-256 colours (near-black chat, grey incoming, deep blue outgoing) so
 rounding cannot wash the text out; with `COLORTERM=truecolor` it is Telegram's

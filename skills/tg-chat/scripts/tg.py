@@ -4,7 +4,11 @@
   uv run -q --with "telethon>=1.40" python -I tg.py [--acc personal|work] <cmd> ...
 
 Setup
-  login                              create the session of --acc (interactive: phone, code, 2FA password)
+  login [--qr]                       create the session of --acc: phone + code, or --qr = a QR code right in the terminal
+                                     (uv run … --with qrcode), scanned in Telegram → Settings → Devices
+  accounts [--check] [--json]        the accounts of config.json, which are connected and (--check) whose they are
+  account-add <name> [--label] [--scope]    a new account in config.json (then: --acc <name> login --qr)
+  logout <name> / account-remove <name>     end the session at Telegram and delete its file / also drop it from config.json
 People / chats
   who <query>                        the contacts book first (key → acc + id), then dialogs of EVERY account
   find <text>                        dialogs of --acc whose name contains text
@@ -255,22 +259,159 @@ async def resolve(c, chat):
         raise
 
 
-async def login(acc):
-    """Interactive, once per account: writes the session file itself (not a copy)."""
+def qr_rows(url):
+    """A QR code as text rows of half blocks (two modules per row), with a quiet zone: black on white when drawn."""
+    try:
+        import qrcode
+    except ImportError:
+        raise SystemExit('для QR потрібен пакет qrcode: додай до uv run «--with qrcode»')
+    q = qrcode.QRCode(border=2, error_correction=qrcode.constants.ERROR_CORRECT_L)
+    q.add_data(url); q.make()
+    m = q.get_matrix()
+    if len(m) % 2: m.append([False] * len(m[0]))
+    return [''.join(' ▄▀█'[(2 if a else 0) + (1 if b else 0)] for a, b in zip(m[i], m[i + 1])) for i in range(0, len(m), 2)]
+
+
+def mask_phone(p):
+    p = str(p or '')
+    return f'+{p[:3]}{"•" * max(0, len(p) - 5)}{p[-2:]}' if len(p) > 5 else ''
+
+
+async def login(acc, qr=False, as_json=False):
+    """Once per account: writes the session file itself (not a copy). Plain: phone, code, 2FA password.
+    --qr: a QR code right in the terminal, scanned in Telegram → Settings → Devices → Link Desktop Device.
+    --json (with --qr): one JSON event per line for the pane (qr / password / ok / error); the 2FA password is read from stdin."""
     e = cf.tg_env()
     os.makedirs(cf.CONF_DIR, mode=0o700, exist_ok=True)
-    c = TelegramClient(SESS[acc], int(e['TG_API_ID']), e['TG_API_HASH'], receive_updates=False)
-    await c.start()
+
+    def say(ev, text='', **kw):
+        if as_json: print(json.dumps({'ev': ev, 'text': text, **kw}, ensure_ascii=False), flush=True)
+        elif text: print(text, flush=True)
+
+    if not qr:
+        c = TelegramClient(SESS[acc], int(e['TG_API_ID']), e['TG_API_HASH'], receive_updates=False)
+        await c.start()
+    else:
+        from telethon.errors import SessionPasswordNeededError
+        c = TelegramClient(SESS[acc], int(e['TG_API_ID']), e['TG_API_HASH'])   # updates on: the scan arrives as one
+        await c.connect()
+        if not await c.is_user_authorized():
+            login_ = await c.qr_login()
+            deadline = time.time() + 300
+            while True:
+                rows = qr_rows(login_.url)
+                if as_json:
+                    say('qr', rows=rows, expires=login_.expires.timestamp())
+                else:
+                    print('\nTelegram → Налаштування → Пристрої → Підключити пристрій, наведи камеру:\n')
+                    for r in rows: print(f'  \x1b[30;107m{r}\x1b[0m')
+                    print(f'\nкод діє до {login_.expires.astimezone(KYIV):%H:%M:%S}, далі оновиться сам', flush=True)
+                try:
+                    await login_.wait()
+                    break
+                except asyncio.TimeoutError:
+                    if time.time() > deadline:
+                        await c.disconnect()
+                        say('error', f'{acc}: код так і не відсканували, вхід скасовано')
+                        return 4
+                    await login_.recreate()
+                except SessionPasswordNeededError:
+                    if as_json:
+                        say('password', 'увімкнено двоетапну перевірку: потрібен хмарний пароль')
+                        pw = (await asyncio.get_event_loop().run_in_executor(None, sys.stdin.readline)).rstrip('\n')
+                    else:
+                        import getpass
+                        pw = getpass.getpass('Хмарний пароль (двоетапна перевірка): ')
+                    try:
+                        await c.sign_in(password=pw)
+                    except Exception as err:
+                        await c.disconnect()
+                        say('error', f'{acc}: пароль не підійшов ({type(err).__name__})')
+                        return 5
+                    break
     me = await c.get_me()
     await c.disconnect()
     os.chmod(SESS[acc], 0o600)
-    print(f'{acc}: сесію збережено → {SESS[acc]} ({me.first_name})')
+    say('ok', f'{acc}: сесію збережено → {SESS[acc]} ({me.first_name})', name=me.first_name or '', username=me.username or '')
+    return 0
+
+
+async def accounts(a):
+    """The accounts of config.json: is there a session, and with --check whose account it is."""
+    rows = []
+    for name, conf in cf.ACCOUNTS.items():
+        row = {'name': name, 'label': conf.get('label') or name, 'scope': conf.get('scope') or '', 'session': cf.has_session(name)}
+        if row['session'] and a.check:
+            try:
+                c = await client(name)
+                try:
+                    row['authorized'] = bool(await c.is_user_authorized())
+                    if row['authorized']:
+                        me = await c.get_me()
+                        row.update(who=' '.join(x for x in (me.first_name, me.last_name) if x), username=me.username or '', phone=mask_phone(me.phone))
+                finally:
+                    await c.disconnect()
+            except Exception as err:
+                row['error'] = f'{type(err).__name__}: {err}'[:120]
+        rows.append(row)
+    if a.json:
+        print(json.dumps(rows, ensure_ascii=False)); return 0
+    for r in rows:
+        state = 'немає сесії' if not r['session'] else r.get('error') or ('сесія не активна' if r.get('authorized') is False else ' '.join(x for x in (r.get('who'), f"@{r['username']}" if r.get('username') else '', r.get('phone')) if x) or 'є сесія')
+        print(f"{r['name']:<12} {r['label']:<14} {('сфера ' + r['scope']) if r['scope'] else 'змішаний':<16} {state}")
+    return 0
+
+
+def account_add(a):
+    if not cf.ACC_NAME.match(a.name):
+        print('назва акаунта: латинські малі літери, цифри, - і _, до 24 знаків'); return 2
+    if a.name in cf.ACCOUNTS:
+        print(f'акаунт {a.name} уже є'); return 2
+    if a.scope and a.scope not in cf.SCOPES:
+        print(f'немає сфери {a.scope} (є: {", ".join(cf.SCOPES) or "жодної"})'); return 2
+    acc = dict(cf.ACCOUNTS)
+    acc[a.name] = {'session': f'{a.name}.session', 'label': a.label or a.name, **({'scope': a.scope} if a.scope else {})}
+    cf.save_accounts(acc)
+    print(f'{a.name}: додано. Підключи: tg.py --acc {a.name} login --qr')
+    return 0
+
+
+async def account_off(a):
+    """logout: end the session at Telegram and delete its file. account-remove: the same and drop the account from config.json."""
+    name = a.name
+    if name not in cf.ACCOUNTS:
+        print(f'немає акаунта {name}'); return 2
+    if a.cmd == 'account-remove' and len(cf.ACCOUNTS) == 1:
+        print('це єдиний акаунт: його можна лише вийти (logout), а не прибрати'); return 2
+    path = SESS[name]; had = os.path.isfile(path)
+    if had:
+        try:
+            e = cf.tg_env()
+            c = TelegramClient(path, int(e['TG_API_ID']), e['TG_API_HASH'], receive_updates=False)
+            await c.connect()
+            if await c.is_user_authorized(): await c.log_out()      # Telegram forgets this device
+            else: await c.disconnect()
+        except Exception as err:
+            print(f'  у Telegram сесію закрити не вдалося ({type(err).__name__}); файл видаляю, пристрій прибери в Налаштування → Пристрої')
+        for f in (path, path + '-journal', os.path.join(tempfile.gettempdir(), f'tg-{name}-copy.session')):
+            if os.path.isfile(f): os.remove(f)
+    if a.cmd == 'account-remove':
+        cf.save_accounts({k: v for k, v in cf.ACCOUNTS.items() if k != name})
+        print(f'{name}: {"вийшов і " if had else ""}прибрав з config.json')
+    else:
+        print(f'{name}: вийшов, сесію видалено' if had else f'{name}: сесії й не було')
     return 0
 
 
 async def run(a):
     if a.cmd == 'login':
-        return await login(a.acc)
+        return await login(a.acc, a.qr, a.json)
+    if a.cmd == 'accounts':
+        return await accounts(a)
+    if a.cmd == 'account-add':
+        return account_add(a)
+    if a.cmd in ('logout', 'account-remove'):
+        return await account_off(a)
     # `who` and people keys may switch the account
     if a.cmd not in ('who', 'find', 'search-chats', 'folder', 'sent', 'mkchannel', 'inbox', 'followups') and getattr(a, 'chat', None) in people():
         acc = people()[a.chat].get('acc')
@@ -570,7 +711,10 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('--acc', default=next(iter(SESS)), choices=list(SESS))
     sp = p.add_subparsers(dest='cmd', required=True)
-    sp.add_parser('login')
+    lg = sp.add_parser('login'); lg.add_argument('--qr', action='store_true', help='QR code in the terminal instead of phone + code'); lg.add_argument('--json', action='store_true', help='JSON events for the pane (with --qr)')
+    ac = sp.add_parser('accounts'); ac.add_argument('--json', action='store_true'); ac.add_argument('--check', action='store_true', help='connect and say whose account each session is')
+    aa = sp.add_parser('account-add'); aa.add_argument('name'); aa.add_argument('--label'); aa.add_argument('--scope')
+    sp.add_parser('logout').add_argument('name'); sp.add_parser('account-remove').add_argument('name')
     w = sp.add_parser('who'); w.add_argument('query')
     f = sp.add_parser('find'); f.add_argument('text')
     r = sp.add_parser('read'); r.add_argument('chat'); r.add_argument('--limit', type=int, default=30)
@@ -602,6 +746,8 @@ def main():
     dl = sp.add_parser('delete'); dl.add_argument('chat'); dl.add_argument('ids', type=int, nargs='+')
     a = p.parse_args()
     os.makedirs(os.path.dirname(LOCK), mode=0o700, exist_ok=True)
+    if a.cmd in ('login', 'account-add'):                              # touch no live session: no need to hold the others up while a QR waits
+        sys.exit(asyncio.run(run(a)))
     with open(LOCK, 'w') as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         sys.exit(asyncio.run(run(a)))

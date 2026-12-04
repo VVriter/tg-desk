@@ -251,3 +251,57 @@ test('an inbox message unfolds in full, every waiting message with its time', as
   expect(await ui.find({ type: 'Text', text: /чекаю драфт/ })).toBeUndefined()
   await ui.unmount()
 })
+
+test('accounts: the list, a QR code drawn in the pane, logout asks twice', async ($, on) => {
+  const submitted: string[] = []
+  const runs: string[][] = []
+  engine(on, submitted)
+  const QR = ['       ', ' █▀▀▀█ ', ' █▄▄▄█ ', '       ']
+  const pieces: any[] = [
+    { stream: 'stdout', text: `${JSON.stringify({ ev: 'qr', text: '', rows: QR, expires: 1900000000 })}\n` },
+    { stream: 'stdout', text: `${JSON.stringify({ ev: 'ok', text: '', name: 'Марко', username: 'marko' })}\n` },
+    { exit: { code: 0, signal: null } },
+  ]
+  let gate: (() => void) | null = null
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/mod' } }))
+  on('process.run', ((_: any, e: any) => {
+    runs.push(e.argv)
+    const a = e.argv as string[]
+    if (a.includes('accounts')) {
+      return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify([
+        { name: 'personal', label: 'особистий', scope: '', session: true, authorized: true, who: 'Марко', username: 'marko', phone: '+380•••••••67' },
+        { name: 'work', label: 'робочий', scope: 'work', session: false },
+      ]) } }
+    }
+    return { value: { exitCode: 0, stdout: '', stderr: '' } }
+  }) as any)
+  on('process.open', (() => ({ value: { token: 'child-1' } })) as any)
+  on('process.read', (async () => {
+    if (pieces.length === 2) await new Promise<void>(res => { gate = res })     // the scan: held until the test lets it through
+    return { value: pieces.shift() }
+  }) as any)
+  on('process.close', (() => ({ value: undefined })) as any)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'tg-accounts', args: '' } as any)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /Акаунти Telegram/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /@marko/ }))?.text).toContain('+380•••••••67')
+  expect(await ui.find({ type: 'Text', text: /не підключено/ })).toBeDefined()
+
+  const connect = await ui.find({ type: 'Button', text: /Підключити за QR/ })
+  await ui.press({ key: (connect as any).key })
+  expect((await ui.find({ type: 'Text', text: /█▀▀▀█/ }))?.text).toBe(QR[1])
+  expect(runs.length).toBeGreaterThan(0)
+  gate?.()
+  expect(await ui.find({ type: 'Text', text: /Підключено: Марко @marko/ })).toBeDefined()
+
+  const out = await ui.find({ type: 'Button', text: /^Вийти$/ })
+  await ui.press({ key: (out as any).key })
+  expect(await ui.find({ type: 'Text', text: /Вийти з personal\?/ })).toBeDefined()
+  expect(runs.some(a => a.includes('logout'))).toBe(false)
+  const yes = await ui.find({ type: 'Button', text: /Так, вийти/ })
+  await ui.press({ key: (yes as any).key })
+  expect(runs.some(a => a.includes('logout') && a.at(-1) === 'personal')).toBe(true)
+  await ui.unmount()
+})

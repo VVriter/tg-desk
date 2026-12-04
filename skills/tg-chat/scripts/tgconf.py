@@ -63,6 +63,25 @@ SCOPES = {
 FOLDERS = {s['folder']: n for n, s in SCOPES.items() if s['folder']}   # Telegram folder title -> scope
 
 
+ACC_NAME = re.compile(r'^[a-z0-9][a-z0-9_-]{0,23}$')                # an account name: it becomes a file name and a CLI word
+
+
+def save_accounts(accounts):
+    """Writes the whole account list into config.json (0600), keeping its other keys; the list replaces the defaults."""
+    os.makedirs(CONF_DIR, mode=0o700, exist_ok=True)
+    path = os.path.join(CONF_DIR, 'config.json')
+    try:
+        with open(path) as f:
+            raw = json.load(f)
+    except FileNotFoundError:
+        raw = {}
+    raw['accounts'] = accounts
+    tmp = path + '.tmp'
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+        json.dump(raw, f, ensure_ascii=False, indent=2); f.write('\n')
+    os.replace(tmp, path)
+
+
 def tg_env():
     """TG_API_ID / TG_API_HASH from <config dir>/telegram.env."""
     path = os.path.join(CONF_DIR, 'telegram.env')

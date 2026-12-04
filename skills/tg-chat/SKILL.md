@@ -8,7 +8,7 @@ description: Читає переписку користувача в Telegram (�
 Скрипт: `uv run -q --with "telethon>=1.40" python -I <папка скіла>/scripts/tg.py [--acc personal|work] …`
 (`tg.py --help` / докстрінг — повний список.) `chat` = id, @username, +телефон або **ключ з довідника**.
 
-Налаштування лежать у `~/.config/tg-chat` (або `$TG_CHAT_HOME`): `telegram.env` (TG_API_ID, TG_API_HASH), сесії акаунтів `<акаунт>.session` (`tg.py --acc <акаунт> login`), необов'язкові `config.json` (акаунти, сфери, префікси тікетів; зразок `config.example.json`) і `people.json` (довідник; зразок `people.example.json`). Деталі в `scripts/tgconf.py`.
+Налаштування лежать у `~/.config/tg-chat` (або `$TG_CHAT_HOME`): `telegram.env` (TG_API_ID, TG_API_HASH), сесії акаунтів `<акаунт>.session` (`tg.py --acc <акаунт> login`, з `--qr` і `--with qrcode` малює QR-код у терміналі; список, додавання й вихід: `tg.py accounts --check`, `account-add`, `logout`, `account-remove` або `/tg-accounts` у панелі). Вихід і видалення акаунта робить лише користувач: сам ці команди не запускай, необов'язкові `config.json` (акаунти, сфери, префікси тікетів; зразок `config.example.json`) і `people.json` (довідник; зразок `people.example.json`). Деталі в `scripts/tgconf.py`.
 
 **Люди**
 - `who <ім'я/роль>` — спершу довідник (ключ → акаунт + id), потім діалоги ВСІХ акаунтів з останнім повідомленням. Імена повторюються, тож завжди з `who`, а не `find`.

@@ -8,7 +8,7 @@ Everything lives in the config folder, `~/.config/tg-chat` unless
 | File | Purpose |
 | --- | --- |
 | `telegram.env` | `TG_API_ID` and `TG_API_HASH`. Required. |
-| `<account>.session` | Telethon session of an account, written by `tg.py --acc <account> login`. |
+| `<account>.session` | Telethon session of an account, written by `tg.py --acc <account> login` (`--qr` for a QR code in the terminal) or by the pane's accounts screen. |
 | `config.json` | Accounts, scopes, ticket prefixes. Optional. Example: [skills/tg-chat/config.example.json](../skills/tg-chat/config.example.json). |
 | `people.json` | Contacts book: a short key for a person, so Claude can say `tg.py read олена`. Optional. Example: [skills/tg-chat/people.example.json](../skills/tg-chat/people.example.json). |
 
@@ -66,3 +66,25 @@ For a digest of the work chats at the start of each Claude Code session, add a `
         "command": "python3 -I ~/.claude/skills/tg-chat/scripts/tgwork.py digest --hook" } ] } ] } }
 
 If the skill is not in `~/.claude/skills/tg-chat` and not beside the plugin as in this repository, set `TG_CHAT_SCRIPTS` to the folder with `tg.py`.
+
+## Managing accounts
+
+In the pane: `/tg-accounts`, or «⚙ акаунти» in the inbox header. Each account
+shows whether it is connected and whose it is (name, @username, masked phone).
+
+- **Підключити за QR** draws a QR code in the pane; scan it in Telegram →
+  Settings → Devices → Link Desktop Device. The code renews itself every 30
+  seconds for up to five minutes. With two-step verification on, the pane then
+  asks for the cloud password and passes it straight to Telegram.
+- **+ Додати акаунт** adds a name to `config.json` and starts its QR login.
+- **Вийти** ends the session at Telegram and deletes its file; **Прибрати**
+  also drops the account from `config.json`. Both ask twice.
+
+The same from the command line (`uv run -q --with "telethon>=1.40" --with qrcode python -I tg.py …`):
+
+| Command | What it does |
+| --- | --- |
+| `accounts [--check]` | The accounts, which have a session and, with `--check`, whose they are. |
+| `account-add <name> [--label <text>] [--scope <scope>]` | A new account in `config.json`. |
+| `--acc <name> login --qr` | QR code in the terminal (black on white, half-block characters). |
+| `logout <name>` / `account-remove <name>` | End the session and delete its file / also remove the account. |

@@ -92,6 +92,46 @@ export type InboxItem = {
 
 export type Inbox = { state: 'loading' | 'ok' | 'error'; error?: string; at: number; synced?: number; scope?: string; scopeTitle?: string; items: InboxItem[]; busy?: Record<string, string>; open?: Record<string, boolean> }
 
+/** An account of the tg-chat skill as `tg.py accounts --json --check` gives it. */
+export type AccountRow = {
+  name: string
+  label: string
+  scope: string
+  /** Its session file exists. */
+  session: boolean
+  /** Telegram still accepts the session (absent when not checked). */
+  authorized?: boolean
+  who?: string
+  username?: string
+  /** Masked: +380•••••••67. */
+  phone?: string
+  error?: string
+}
+
+/** A login by QR code running in the pane (`tg.py login --qr --json`). */
+export type QrLogin = {
+  acc: string
+  phase: 'starting' | 'qr' | 'password' | 'checking' | 'ok' | 'error'
+  /** The QR code as text rows of half blocks. */
+  rows?: string[]
+  /** When this code stops working, ms. */
+  expires?: number
+  text?: string
+}
+
+/** The accounts screen of the pane. */
+export type Accounts = {
+  open: boolean
+  state: 'idle' | 'loading' | 'ok' | 'error'
+  error?: string
+  list: AccountRow[]
+  login?: QrLogin
+  /** `${action}:${name}` waiting for a second press (logout, remove). */
+  confirm?: string
+  adding?: boolean
+  busy?: string
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'tg-draft': {
@@ -100,6 +140,8 @@ declare module 'claude-code' {
       notes: Shaped<string[]>
       /** Work chats waiting for the user's answer: what the pane shows when there is no draft. */
       inbox: Shaped<Inbox>
+      /** The accounts screen: the list, a login by QR in progress. */
+      accounts: Shaped<Accounts>
     }
   }
 }

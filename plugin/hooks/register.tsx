@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { ChatRow, Draft, DraftMessage, FileInfo, Inbox, InboxItem, Incoming } from '../types'
+import type { AccountRow, Accounts, ChatRow, Draft, DraftMessage, FileInfo, Inbox, InboxItem, Incoming, QrLogin } from '../types'
 
 // A pane beside the chat that draws each Telegram draft the way the chat will
 // show it (Telegram's dark theme), with Send / Regenerate / Cancel.
@@ -15,6 +15,8 @@ const TOOL = 'show'
 const drafts = atom({ plugin: 'tg-draft', key: 'drafts' } as const, [], { shape: 'drafts-3' })
 const notes = atom({ plugin: 'tg-draft', key: 'notes' } as const, [], { shape: 'notes-1' })
 const inbox = atom({ plugin: 'tg-draft', key: 'inbox' } as const, { state: 'loading', at: 0, items: [] } as Inbox, { shape: 'inbox-1' })
+
+const accounts = atom({ plugin: 'tg-draft', key: 'accounts' } as const, { open: false, state: 'idle', list: [] } as Accounts, { shape: 'accounts-1' })
 
 // Telegram dark ("Night") palette
 const C = {
@@ -381,6 +383,99 @@ function ago(ms: number): string {
 
 const msgLine = (m: { text: string; media: string }) => `${m.media ? `[${m.media}] ` : ''}${(m.text || '').replace(/\s+/g, ' ')}`.trim()
 
+// ---- Accounts: which Telegram accounts the skill has, connecting one by a QR code drawn in the pane ----
+
+const lastLine = (r: { stderr?: string; stdout?: string; exitCode?: number }) =>
+  (r.stderr || r.stdout || `код ${r.exitCode}`).trim().split('\n').slice(-1)[0] ?? ''
+
+/** tg.py with the packages its account commands need (qrcode draws the code). */
+async function tgArgv($: any, args: string[]): Promise<string[]> {
+  const uv = await findUv($)
+  const { tg } = await scripts($)
+  return [uv, 'run', '-q', '--with', 'telethon>=1.40', '--with', 'qrcode>=7', 'python', '-I', tg, ...args]
+}
+
+async function loadAccounts($: any): Promise<void> {
+  await update($, accounts, x => ({ ...x, state: 'loading' as const, error: undefined }))
+  try {
+    const r = await $.process.run(await tgArgv($, ['accounts', '--json', '--check']), { cwd: '/tmp', timeoutMs: 120000 })
+    if (r.exitCode !== 0) throw new Error(lastLine(r))
+    const list = JSON.parse(r.stdout || '[]') as AccountRow[]
+    await update($, accounts, x => ({ ...x, state: 'ok' as const, list }))
+  } catch (err) {
+    await update($, accounts, x => ({ ...x, state: 'error' as const, error: String((err as Error)?.message ?? err).slice(0, 160) }))
+  }
+}
+
+/** account-add, logout, account-remove: one tg.py call, then the list again. */
+async function accountCmd($: any, busy: string, args: string[]): Promise<boolean> {
+  await update($, accounts, x => ({ ...x, busy, confirm: undefined, error: undefined }))
+  let ok = false
+  try {
+    const r = await $.process.run(await tgArgv($, args), { cwd: '/tmp', timeoutMs: 120000 })
+    ok = r.exitCode === 0
+    if (!ok) await update($, accounts, x => ({ ...x, error: lastLine(r).slice(0, 160) }))
+  } catch (err) {
+    await update($, accounts, x => ({ ...x, error: String((err as Error)?.message ?? err).slice(0, 160) }))
+  }
+  await update($, accounts, x => ({ ...x, busy: undefined }))
+  if (ok) await loadAccounts($)
+  return ok
+}
+
+// The login child held open: its QR events come on stdout, a 2FA password goes to its stdin.
+let loginChild: any = null
+
+async function stopLogin($: any): Promise<void> {
+  const t = loginChild
+  loginChild = null
+  if (t) { try { await $.process.close({ token: t }) } catch { /* already gone */ } }
+}
+
+async function startLogin($: any, acc: string): Promise<void> {
+  await stopLogin($)
+  const set = (p: Partial<QrLogin>) => update($, accounts, x => ({ ...x, login: { ...(x.login?.acc === acc ? x.login : { acc, phase: 'starting' as const }), ...p } }))
+  await update($, accounts, x => ({ ...x, login: { acc, phase: 'starting' as const }, confirm: undefined, error: undefined }))
+  let token: any
+  try {
+    token = (await $.process.open({ argv: await tgArgv($, ['--acc', acc, 'login', '--qr', '--json']), cwd: '/tmp' })).token
+  } catch (err) {
+    await set({ phase: 'error', text: String((err as Error)?.message ?? err).slice(0, 160) })
+    return
+  }
+  loginChild = token
+  void (async () => {
+    let buf = ''
+    let errTail = ''
+    let done = false
+    try {
+      for (;;) {
+        const piece: any = await $.process.read({ token })
+        if (piece.exit) break
+        if (typeof piece.text !== 'string') continue
+        if (piece.stream === 'stderr') { errTail = (errTail + piece.text).slice(-600); continue }
+        buf += piece.text
+        let nl: number
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim()
+          buf = buf.slice(nl + 1)
+          if (!line.startsWith('{')) continue
+          let ev: any
+          try { ev = JSON.parse(line) } catch { continue }
+          if (ev.ev === 'qr') await set({ phase: 'qr', rows: ev.rows, expires: Math.round(Number(ev.expires) * 1000), text: undefined })
+          else if (ev.ev === 'password') await set({ phase: 'password', rows: undefined, text: ev.text })
+          else if (ev.ev === 'ok') { done = true; await set({ phase: 'ok', rows: undefined, text: [ev.name, ev.username ? `@${ev.username}` : ''].filter(Boolean).join(' ') }) }
+          else if (ev.ev === 'error') { done = true; await set({ phase: 'error', rows: undefined, text: ev.text }) }
+        }
+      }
+    } catch { /* the child was closed */ }
+    if (loginChild !== token) return                    // cancelled, or another login took over
+    loginChild = null
+    if (!done) await set({ phase: 'error', rows: undefined, text: (errTail.trim().split('\n').slice(-1)[0] || 'вхід перервався').slice(0, 160) })
+    else { $.ui.toast(`Telegram: ${acc} підключено`); void loadAccounts($); void loadInbox($) }
+  })()
+}
+
 const isActive = (d: Draft) => d.status === 'pending' || d.status === 'sending' || d.status === 'regenerating'
 
 export const register: Register = on => {
@@ -442,6 +537,7 @@ export const register: Register = on => {
       },
     })
     await $.command.register({ name: 'tg-draft', description: 'Показати панель TG-драфтів' })
+    await $.command.register({ name: 'tg-accounts', description: 'Акаунти Telegram: підключити за QR, вийти, додати' })
     return next(e)
   })
 
@@ -449,6 +545,13 @@ export const register: Register = on => {
     void loadInbox($)
     await $.ui.open({ id: PANE, title: 'TG драфт', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
     return { text: 'Панель TG-драфтів відкрита.' }
+  })
+
+  on('command.run', { command: 'tg-accounts' }, async $ => {
+    await update($, accounts, x => ({ ...x, open: true }))
+    void loadAccounts($)
+    await $.ui.open({ id: PANE, title: 'TG драфт', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
+    return { text: 'Акаунти Telegram відкриті в панелі TG-драфтів.' }
   })
 
   on('tool.run', { tool: `mcp__tg-draft__${TOOL}` as any }, async ($: any, e: any) => {
@@ -525,6 +628,122 @@ export const register: Register = on => {
     const active = list.filter(isActive)
     const shown = active.length ? active : list.slice(-1)
 
+    // The accounts screen takes the whole pane while it is open and no draft waits for a decision.
+    const av = await read($, accounts)
+    if (av.open && active.length === 0) {
+      const patchA = (p: Partial<Accounts>) => update($, accounts, x => ({ ...x, ...p }))
+      const close = async () => { await stopLogin($); await patchA({ open: false, login: undefined, confirm: undefined, adding: false, error: undefined }) }
+      const lg = av.login
+      const stateOf = (a: AccountRow): { text: string; color: string; on: boolean } =>
+        !a.session ? { text: 'не підключено', color: C.sub, on: false }
+          : a.error ? { text: `не перевірився: ${short(a.error, 60)}`, color: C.warn, on: true }
+            : a.authorized === false ? { text: 'сесія не активна, підключи знову', color: C.warn, on: false }
+              : { text: [a.who, a.username ? `@${a.username}` : '', a.phone].filter(Boolean).join(' · ') || 'підключено', color: C.sent, on: true }
+      const hms = (ms: number) => { try { return new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Kyiv' }).format(ms) } catch { return hhmm(ms) } }
+      return (
+        <Box flexDirection="column" backgroundColor={C.chatBg}>
+          <Box flexDirection="row" justifyContent="space-between" backgroundColor={C.headBg} paddingX={1}>
+            <Text bold color={C.text}>Акаунти Telegram</Text>
+            <Box flexDirection="row" gap={1}>
+              <Button key="acc-refresh" plain dimColor label="↻" onPress={() => loadAccounts($)} />
+              <Button key="acc-back" plain dimColor label="← назад" onPress={close} />
+            </Box>
+          </Box>
+          {av.state === 'loading' && !av.list.length ? <Box paddingX={1}><Text color={C.sub}>↻ перевіряю сесії…</Text></Box> : null}
+          {av.state === 'error' ? <Box paddingX={1}><Text color={C.warn}>акаунти не прочитались: {av.error ?? ''}</Text></Box> : null}
+          {av.state !== 'error' && av.error ? <Box paddingX={1}><Text color={C.warn}>{av.error}</Text></Box> : null}
+          {av.busy ? <Box paddingX={1}><Text color={C.warn}>{av.busy}</Text></Box> : null}
+          {av.list.map(a => {
+            const st = stateOf(a)
+            const mine = lg?.acc === a.name ? lg : undefined
+            return (
+              <Box key={`acc-${a.name}`} flexDirection="column" paddingX={1} paddingTop={1}>
+                <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+                  <Box flexShrink={1}><Text bold color={C.accent} wrap="truncate">{st.on ? '● ' : '○ '}{a.name}{a.label && a.label !== a.name ? ` · ${a.label}` : ''}</Text></Box>
+                  <Box flexShrink={0}><Text color={C.sub}>{a.scope ? `сфера ${a.scope}` : 'змішаний'}</Text></Box>
+                </Box>
+                <Text color={st.color} wrap="truncate">{st.text}</Text>
+                {mine ? (
+                  <Box flexDirection="column" paddingTop={1}>
+                    {mine.phase === 'starting' ? <Text color={C.sub}>↻ прошу код у Telegram…</Text> : null}
+                    {mine.phase === 'qr' && mine.rows ? (
+                      <Box flexDirection="column">
+                        <Text color={C.text}>Telegram → Налаштування → Пристрої → Підключити пристрій:</Text>
+                        <Box flexDirection="column" alignSelf="flex-start" marginTop={1} marginBottom={1}>
+                          {mine.rows.map((row, k) => <Text key={`qr-${k}`} color="#000000" backgroundColor="#ffffff">{row}</Text>)}
+                        </Box>
+                        <Text color={C.sub}>{mine.expires ? `код діє до ${hms(mine.expires)}, далі оновиться сам` : ''}</Text>
+                      </Box>
+                    ) : null}
+                    {mine.phase === 'password' ? (
+                      <Box flexDirection="column">
+                        <Text color={C.warn}>Код прийнято. Увімкнено двоетапну перевірку: введи хмарний пароль.</Text>
+                        <Text color={C.sub}>Пароль видно, поки набираєш; він іде лише в Telegram і ніде не зберігається.</Text>
+                        <Input
+                          key={`pw-${a.name}`}
+                          placeholder="хмарний пароль (Enter)"
+                          submitLabel="увійти"
+                          autoFocus
+                          onSubmit={async (v: string) => {
+                            if (!loginChild || !v) return
+                            await update($, accounts, x => ({ ...x, login: x.login ? { ...x.login, phase: 'checking' as const } : x.login }))
+                            try { await $.process.send({ token: loginChild, text: `${v}\n` }) } catch { /* the reader reports the exit */ }
+                          }}
+                        />
+                      </Box>
+                    ) : null}
+                    {mine.phase === 'checking' ? <Text color={C.sub}>↻ перевіряю пароль…</Text> : null}
+                    {mine.phase === 'ok' ? <Text color={C.sent}>✓ Підключено{mine.text ? `: ${mine.text}` : ''}</Text> : null}
+                    {mine.phase === 'error' ? <Text color={C.warn}>Не вдалося: {mine.text ?? ''}</Text> : null}
+                    {mine.phase === 'ok' || mine.phase === 'error'
+                      ? <Button key={`lg-done-${a.name}`} plain label="Закрити" onPress={() => patchA({ login: undefined })} />
+                      : <Button key={`lg-stop-${a.name}`} plain label="Скасувати вхід" onPress={async () => { await stopLogin($); await patchA({ login: undefined }) }} />}
+                  </Box>
+                ) : av.confirm === `logout:${a.name}` || av.confirm === `remove:${a.name}` ? (
+                  <Box flexDirection="column">
+                    <Text color={C.warn}>{av.confirm.startsWith('logout')
+                      ? `Вийти з ${a.name}? Сесію буде закрито в Telegram і видалено з цього комп'ютера.`
+                      : `Прибрати ${a.name} зі списку${a.session ? ' і вийти з нього' : ''}?`}</Text>
+                    <Box flexDirection="row" columnGap={1}>
+                      <Button key={`yes-${a.name}`} label={av.confirm.startsWith('logout') ? 'Так, вийти' : 'Так, прибрати'} variant="primary"
+                        onPress={() => accountCmd($, av.confirm?.startsWith('logout') ? `виходжу з ${a.name}…` : `прибираю ${a.name}…`, [av.confirm?.startsWith('logout') ? 'logout' : 'account-remove', a.name])} />
+                      <Button key={`no-${a.name}`} label="Ні" onPress={() => patchA({ confirm: undefined })} />
+                    </Box>
+                  </Box>
+                ) : (
+                  <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+                    {!st.on ? <Button key={`qr-${a.name}`} label="Підключити за QR" variant="primary" onPress={() => startLogin($, a.name)} /> : null}
+                    {a.session ? <Button key={`out-${a.name}`} plain label="Вийти" onPress={() => patchA({ confirm: `logout:${a.name}` })} /> : null}
+                    {av.list.length > 1 ? <Button key={`rm-${a.name}`} plain label="Прибрати" onPress={() => patchA({ confirm: `remove:${a.name}` })} /> : null}
+                  </Box>
+                )}
+              </Box>
+            )
+          })}
+          <Box flexDirection="column" paddingX={1} paddingTop={1}>
+            {av.adding ? (
+              <Box flexDirection="column">
+                <Text color={C.sub}>Назва латиницею (shop, team-2). Далі підключиш його за QR.</Text>
+                <Input
+                  key="acc-new"
+                  placeholder="назва акаунта (Enter)"
+                  submitLabel="додати"
+                  autoFocus
+                  onSubmit={async (v: string) => {
+                    const name = v.trim().toLowerCase()
+                    if (!/^[a-z0-9][a-z0-9_-]{0,23}$/.test(name)) { await patchA({ error: 'назва: латинські малі літери, цифри, - і _, до 24 знаків' }); return }
+                    if (await accountCmd($, `додаю ${name}…`, ['account-add', name])) { await patchA({ adding: false }); void startLogin($, name) }
+                  }}
+                />
+                <Button key="acc-new-no" plain label="Не додавати" onPress={() => patchA({ adding: false, error: undefined })} />
+              </Box>
+            ) : <Button key="acc-add" label="+ Додати акаунт" onPress={() => patchA({ adding: true, error: undefined })} />}
+            <Text color={C.sub}>Сесії лежать у теці налаштувань tg-chat; кожна дає повний доступ до акаунта.</Text>
+          </Box>
+        </Box>
+      )
+    }
+
     if (active.length === 0) {
       const ib = await read($, inbox)
       const busy = ib.busy ?? {}
@@ -574,6 +793,7 @@ export const register: Register = on => {
             <Box flexDirection="row" gap={1}>
               <Text color={C.sub}>{scopeName}</Text>
               <Button key="inbox-refresh" plain dimColor label="↻" onPress={() => loadInbox($)} />
+              <Button key="inbox-accounts" plain dimColor label="⚙ акаунти" onPress={async () => { await update($, accounts, x => ({ ...x, open: true })); void loadAccounts($) }} />
             </Box>
           </Box>
           {ib.state === 'error' ? <Box paddingX={1}><Text color={C.warn}>вхідні не прочитались: {ib.error ?? ''}</Text></Box> : null}

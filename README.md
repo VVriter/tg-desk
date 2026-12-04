@@ -40,10 +40,12 @@ You need Claude Code with mod support, Python 3.10+ and [uv](https://docs.astral
        printf 'TG_API_ID=<your api_id>\nTG_API_HASH=<your api_hash>\n' > ~/.config/tg-chat/telegram.env
        chmod 600 ~/.config/tg-chat/telegram.env
 
-2. Install the skill and log in to Telegram (asks for the phone number, the code and the 2FA password):
+2. Install the skill and log in to Telegram. A QR code is drawn right in the terminal: scan it in Telegram → Settings → Devices → Link Desktop Device.
 
        ln -s "$PWD/skills/tg-chat" ~/.claude/skills/tg-chat
-       uv run -q --with "telethon>=1.40" python -I skills/tg-chat/scripts/tg.py --acc personal login
+       uv run -q --with "telethon>=1.40" --with qrcode python -I skills/tg-chat/scripts/tg.py --acc personal login --qr
+
+   Without `--qr` it asks for the phone number, the code and the 2FA password. Later, `/tg-accounts` in the pane lists your accounts and connects, adds or logs out of one.
 
 3. Load the mod: add the `plugin/` folder to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`, start a session and run `/tg-draft`.
 
