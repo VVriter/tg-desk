@@ -2,9 +2,9 @@
 
 Answer Telegram from Claude Code. Claude reads the chat and writes the reply, you see it in a pane beside the conversation exactly as Telegram will show it, and nothing is sent until you press **Send**.
 
-[![Watch the demo: Telegram Desk in 75 seconds](media/tg-desk-preview.gif)](media/tg-desk-en.mp4)
+[![Watch the demo: Telegram Desk](media/tg-desk-preview.gif)](media/tg-desk-en.mp4)
 
-**[Watch the full demo with sound (75 s)](media/tg-desk-en.mp4)** · [Ukrainian version](media/tg-desk.mp4)
+**[Watch the full demo with sound (74 s)](media/tg-desk-en.mp4)** · [Ukrainian version](media/tg-desk.mp4)
 
 ## What you get
 
