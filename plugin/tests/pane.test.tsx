@@ -286,6 +286,8 @@ test('accounts: the list, a QR code drawn in the pane, logout asks twice', async
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /Акаунти Telegram/ })).toBeDefined()
+  const again = await ui.find({ type: 'Button', text: /^↻$/ })          // the list loads in the background: a refresh is awaited
+  await ui.press({ key: (again as any).key })
   expect((await ui.find({ type: 'Text', text: /@marko/ }))?.text).toContain('+380•••••••67')
   expect(await ui.find({ type: 'Text', text: /не підключено/ })).toBeDefined()
 
@@ -293,7 +295,7 @@ test('accounts: the list, a QR code drawn in the pane, logout asks twice', async
   await ui.press({ key: (connect as any).key })
   expect((await ui.find({ type: 'Text', text: /█▀▀▀█/ }))?.text).toBe(QR[1])
   expect(runs.length).toBeGreaterThan(0)
-  gate?.()
+  ;(gate as any)?.()
   expect(await ui.find({ type: 'Text', text: /Підключено: Марко @marko/ })).toBeDefined()
 
   const out = await ui.find({ type: 'Button', text: /^Вийти$/ })
