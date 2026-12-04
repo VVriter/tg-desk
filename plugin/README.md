@@ -37,6 +37,10 @@ being the approval), **Не треба** (hidden until a new message comes) and
 unfolds every waiting message in full with its time. A draft sent to a chat
 takes it off the list. The list reloads every 3 minutes and on ↻.
 
+**First run**: while no account has a session, the pane opens by itself on a
+wizard (keys → name → QR code); «Пізніше» remembers the refusal in `$.store`.
+The API keys typed there reach `tg.py setup` on stdin, never in the command line.
+
 **Accounts** (`/tg-accounts`, or «⚙ акаунти» in the inbox header): the
 Telegram accounts of the skill, each with its state (connected as whom, not
 connected, session no longer active). **Підключити за QR** runs

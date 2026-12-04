@@ -106,6 +106,8 @@ export type AccountRow = {
   /** Masked: +380•••••••67. */
   phone?: string
   error?: string
+  /** It can be removed from the list. */
+  extra?: boolean
 }
 
 /** A login by QR code running in the pane (`tg.py login --qr --json`). */
@@ -130,6 +132,10 @@ export type Accounts = {
   confirm?: string
   adding?: boolean
   busy?: string
+  /** First run: no account is connected yet, the pane offers to connect one. */
+  welcome?: boolean
+  /** telegram.env has no API keys yet: the wizard asks for them first. */
+  needApi?: boolean
 }
 
 declare module 'claude-code' {

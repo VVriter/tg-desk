@@ -298,6 +298,8 @@ test('accounts: the list, a QR code drawn in the pane, logout asks twice', async
   ;(gate as any)?.()
   expect(await ui.find({ type: 'Text', text: /Підключено: Марко @marko/ })).toBeDefined()
 
+  const ok = await ui.find({ type: 'Button', text: /^Готово$/ })
+  await ui.press({ key: (ok as any).key })
   const out = await ui.find({ type: 'Button', text: /^Вийти$/ })
   await ui.press({ key: (out as any).key })
   expect(await ui.find({ type: 'Text', text: /Вийти з personal\?/ })).toBeDefined()
@@ -305,5 +307,51 @@ test('accounts: the list, a QR code drawn in the pane, logout asks twice', async
   const yes = await ui.find({ type: 'Button', text: /Так, вийти/ })
   await ui.press({ key: (yes as any).key })
   expect(runs.some(a => a.includes('logout') && a.at(-1) === 'personal')).toBe(true)
+  await ui.unmount()
+})
+
+test('first account: API keys, then a name, then the QR code', async ($, on) => {
+  const submitted: string[] = []
+  const runs: { argv: string[]; stdin?: string }[] = []
+  engine(on, submitted)
+  let keys = false
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/mod' } }))
+  on('process.run', ((_: any, e: any) => {
+    const a = e.argv as string[]
+    runs.push({ argv: a, stdin: e.init?.stdin })
+    if (a.includes('setup')) {
+      if (a.includes('--status')) return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ api: keys }) } }
+      keys = true
+      return { value: { exitCode: 0, stderr: '', stdout: 'ok' } }
+    }
+    if (a.includes('accounts')) return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify([{ name: 'personal', label: 'особистий', scope: '', session: false, extra: true }]) } }
+    return { value: { exitCode: 0, stdout: '', stderr: '' } }
+  }) as any)
+  on('process.open', (() => ({ value: { token: 'child-2' } })) as any)
+  on('process.read', (() => new Promise(() => {})) as any)
+  on('process.close', (() => ({ value: undefined })) as any)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'tg-accounts', args: '' } as any)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const again = await ui.find({ type: 'Button', text: /^↻$/ })
+  await ui.press({ key: (again as any).key })
+  const add = await ui.find({ type: 'Button', text: /Додати акаунт/ })
+  await ui.press({ key: (add as any).key })
+  expect(await ui.find({ type: 'Text', text: /Ключі застосунку Telegram/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /● Ключі/ })).toBeDefined()
+
+  await ui.input({ key: 'api-id', text: '1234567', kind: 'change' } as any)
+  await ui.input({ key: 'api-hash', text: '0123456789abcdef0123456789abcdef', kind: 'change' } as any)
+  const next = await ui.find({ type: 'Button', text: /^Далі$/ })
+  await ui.press({ key: (next as any).key })
+  const saved = runs.find(r => r.argv.includes('setup') && !r.argv.includes('--status'))
+  expect(saved?.stdin).toBe('1234567\n0123456789abcdef0123456789abcdef\n')
+  expect(saved?.argv.join(' ')).not.toContain('0123456789abcdef')
+
+  expect(await ui.find({ type: 'Text', text: /Який акаунт підключаємо/ })).toBeDefined()
+  const pick = await ui.find({ type: 'Button', text: /personal/ })
+  await ui.press({ key: (pick as any).key })
+  expect(await ui.find({ type: 'Text', text: /Вхід · personal/ })).toBeDefined()
   await ui.unmount()
 })

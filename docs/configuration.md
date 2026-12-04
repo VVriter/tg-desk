@@ -69,7 +69,9 @@ If the skill is not in `~/.claude/skills/tg-chat` and not beside the plugin as i
 
 ## Managing accounts
 
-In the pane: `/tg-accounts`, or «⚙ акаунти» in the inbox header. Each account
+In the pane: `/tg-accounts`, or «⚙ акаунти» in the inbox header. On the first
+start, while no account is connected, the pane opens on this wizard by itself
+(«Пізніше» turns the offer off). Each account
 shows whether it is connected and whose it is (name, @username, masked phone).
 
 - **Підключити за QR** draws a QR code in the pane; scan it in Telegram →
@@ -84,6 +86,7 @@ The same from the command line (`uv run -q --with "telethon>=1.40" --with qrcode
 
 | Command | What it does |
 | --- | --- |
+| `setup` | Reads `api_id` and `api_hash` from stdin (two lines) and writes `telegram.env`; `--status` says if they are set. |
 | `accounts [--check]` | The accounts, which have a session and, with `--check`, whose they are. |
 | `account-add <name> [--label <text>] [--scope <scope>]` | A new account in `config.json`. |
 | `--acc <name> login --qr` | QR code in the terminal (black on white, half-block characters). |

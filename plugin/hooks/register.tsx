@@ -401,7 +401,8 @@ async function loadAccounts($: any): Promise<void> {
     const r = await $.process.run(await tgArgv($, ['accounts', '--json', '--check']), { cwd: '/tmp', timeoutMs: 120000 })
     if (r.exitCode !== 0) throw new Error(lastLine(r))
     const list = JSON.parse(r.stdout || '[]') as AccountRow[]
-    await update($, accounts, x => ({ ...x, state: 'ok' as const, list }))
+    const needApi = list.some(a => a.session) ? false : !(await checkApi($))
+    await update($, accounts, x => ({ ...x, state: 'ok' as const, list, needApi, welcome: x.welcome && !list.some(a => a.session) }))
   } catch (err) {
     await update($, accounts, x => ({ ...x, state: 'error' as const, error: String((err as Error)?.message ?? err).slice(0, 160) }))
   }
@@ -421,6 +422,47 @@ async function accountCmd($: any, busy: string, args: string[]): Promise<boolean
   await update($, accounts, x => ({ ...x, busy: undefined }))
   if (ok) await loadAccounts($)
   return ok
+}
+
+// Shown under the add form (a build whose inbox knows only some accounts says so here).
+const ACC_NOTE = ''
+// What is typed into the API keys step.
+const apiKeys = { id: '', hash: '' }
+
+/** Are api_id / api_hash saved (tg.py setup --status)? */
+async function checkApi($: any): Promise<boolean> {
+  try {
+    const r = await $.process.run(await tgArgv($, ['setup', '--status']), { cwd: '/tmp', timeoutMs: 60000 })
+    return r.exitCode === 0 && JSON.parse(r.stdout || '{}').api === true
+  } catch { return true }
+}
+
+/** Saves the keys: they go to tg.py on stdin, never in the command line. */
+async function saveApi($: any): Promise<void> {
+  await update($, accounts, x => ({ ...x, busy: 'зберігаю ключі…', error: undefined }))
+  try {
+    const r = await $.process.run(await tgArgv($, ['setup']), { cwd: '/tmp', timeoutMs: 60000, stdin: `${apiKeys.id.trim()}\n${apiKeys.hash.trim()}\n` })
+    if (r.exitCode !== 0) { await update($, accounts, x => ({ ...x, busy: undefined, error: lastLine(r).slice(0, 160) })); return }
+    apiKeys.id = ''; apiKeys.hash = ''
+    await update($, accounts, x => ({ ...x, busy: undefined, needApi: false, adding: true }))
+  } catch (err) {
+    await update($, accounts, x => ({ ...x, busy: undefined, error: String((err as Error)?.message ?? err).slice(0, 160) }))
+  }
+}
+
+/** First run: when no account has a session yet, the pane opens on the wizard, once per install unless skipped. */
+async function offerFirstAccount($: any): Promise<void> {
+  try {
+    if (await $.store.get('welcome-skipped')) return
+    const r = await $.process.run(await tgArgv($, ['accounts', '--json']), { cwd: '/tmp', timeoutMs: 60000 })
+    if (r.exitCode !== 0) return
+    const list = JSON.parse(r.stdout || '[]') as AccountRow[]
+    if (list.some(a => a.session)) return
+    const needApi = !(await checkApi($))
+    await update($, accounts, x => ({ ...x, open: true, welcome: true, needApi, state: 'ok' as const, list }))
+    await $.ui.open({ id: PANE, title: 'TG драфт', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
+    $.ui.toast('Telegram ще не підключено: відкрив майстер у панелі TG-драфтів')
+  } catch { /* the pane still has ⚙ акаунти */ }
 }
 
 // The login child held open: its QR events come on stdout, a 2FA password goes to its stdin.
@@ -486,6 +528,7 @@ export const register: Register = on => {
     try {
       if (!inboxTimer) inboxTimer = $.clock.every(3 * 60e3, () => { void loadInbox($) })
       $.clock.after(2000, () => { void loadInbox($) })
+      $.clock.after(2500, () => { void offerFirstAccount($) })
     } catch { inboxTimer = null }
     await $.tool.register({
       name: TOOL,
@@ -634,73 +677,193 @@ export const register: Register = on => {
       const patchA = (p: Partial<Accounts>) => update($, accounts, x => ({ ...x, ...p }))
       const close = async () => { await stopLogin($); await patchA({ open: false, login: undefined, confirm: undefined, adding: false, error: undefined }) }
       const lg = av.login
+      const none = av.state === 'ok' && !av.list.some(a => a.session)
+      const hms = (ms: number) => { try { return new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Kyiv' }).format(ms) } catch { return hhmm(ms) } }
       const stateOf = (a: AccountRow): { text: string; color: string; on: boolean } =>
         !a.session ? { text: 'не підключено', color: C.sub, on: false }
           : a.error ? { text: `не перевірився: ${short(a.error, 60)}`, color: C.warn, on: true }
             : a.authorized === false ? { text: 'сесія не активна, підключи знову', color: C.warn, on: false }
               : { text: [a.who, a.username ? `@${a.username}` : '', a.phone].filter(Boolean).join(' · ') || 'підключено', color: C.sent, on: true }
-      const hms = (ms: number) => { try { return new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Kyiv' }).format(ms) } catch { return hhmm(ms) } }
+      const head = (title: string) => (
+        <Box flexDirection="row" justifyContent="space-between" backgroundColor={C.headBg} paddingX={1}>
+          <Text bold color={C.text}>{title}</Text>
+          <Box flexDirection="row" gap={1}>
+            {title === 'Акаунти Telegram' ? <Button key="acc-refresh" plain dimColor label="↻" onPress={() => loadAccounts($)} /> : null}
+            <Button key="acc-back" plain dimColor label="✕ закрити" onPress={close} />
+          </Box>
+        </Box>
+      )
+      const cardW = Math.min(cols - 2, 52)
+
+      // ---- The wizard: API keys (first run only) → name → QR → done. One card, one step at a time. ----
+      const wizard = av.needApi && (av.adding || av.welcome) ? 'api' : lg ? 'qr' : av.adding ? 'name' : none && av.welcome ? 'hello' : ''
+      if (wizard) {
+        const names = av.needApi || none ? ['Ключі', 'Назва', 'QR-код'] : ['Назва', 'QR-код']
+        const at = wizard === 'api' ? 'Ключі' : wizard === 'qr' ? 'QR-код' : wizard === 'hello' ? '' : 'Назва'
+        const done = (n: string) => names.indexOf(n) < names.indexOf(at) || lg?.phase === 'ok'
+        const steps = (
+          <Box flexDirection="row" columnGap={1} paddingX={1} paddingTop={1}>
+            {names.map((n, k) => (
+              <Box key={`st-${n}`} flexDirection="row" columnGap={1}>
+                {k ? <Text color={C.sub}>──</Text> : null}
+                <Text bold={n === at} color={done(n) ? C.sent : n === at ? C.accent : C.sub}>{done(n) ? '✓' : n === at ? '●' : '○'} {n}</Text>
+              </Box>
+            ))}
+          </Box>
+        )
+        const card = (title: string, body: any) => (
+          <Box flexDirection="column" marginX={1} marginTop={1} width={cardW} borderStyle="round" borderColor={C.accent} paddingX={1}>
+            <Text bold color={C.text}>{title}</Text>
+            {body}
+          </Box>
+        )
+        const cancelAdd = async () => { await stopLogin($); await patchA({ adding: false, login: undefined, error: undefined }) }
+        const taken = new Set(av.list.map(a => a.name))
+        const free = av.list.filter(a => !a.session && a.authorized !== false)
+        const ideas = ['personal', 'work', 'shop', 'team'].filter(n => !taken.has(n)).slice(0, 3)
+        const addNamed = async (raw: string) => {
+          const name = raw.trim().toLowerCase()
+          if (!/^[a-z0-9][a-z0-9_-]{0,23}$/.test(name)) { await patchA({ error: 'Назва: латинські малі літери, цифри, - і _, до 24 знаків' }); return }
+          if (taken.has(name)) { await patchA({ adding: false, error: undefined }); void startLogin($, name); return }
+          if (await accountCmd($, `додаю ${name}…`, ['account-add', name])) { await patchA({ adding: false }); void startLogin($, name) }
+        }
+        return (
+          <Box flexDirection="column" backgroundColor={C.chatBg}>
+            {head(none ? 'Підключення Telegram' : 'Новий акаунт')}
+            {wizard !== 'hello' ? steps : null}
+            {av.error ? <Box paddingX={1} paddingTop={1}><Text color={C.warn}>{av.error}</Text></Box> : null}
+            {av.busy ? <Box paddingX={1} paddingTop={1}><Text color={C.warn}>{av.busy}</Text></Box> : null}
+
+            {wizard === 'hello' ? card('Telegram ще не підключено', (
+              <Box flexDirection="column">
+                <Text color={C.sub}>Підключи перший акаунт, і тут з'являться чати, що чекають на відповідь, і драфти від Claude.</Text>
+                <Box flexDirection="column" paddingY={1}>
+                  <Text color={C.text}>• Claude читає чат і пише відповідь</Text>
+                  <Text color={C.text}>• ти бачиш її так, як покаже Telegram</Text>
+                  <Text color={C.text}>• без твоєї кнопки нічого не йде</Text>
+                </Box>
+                <Box flexDirection="row" columnGap={1}>
+                  <Button key="hello-go" label="Підключити акаунт" variant="primary" autoFocus onPress={() => patchA({ adding: true, error: undefined })} />
+                  <Button key="hello-later" plain label="Пізніше" onPress={async () => { try { await $.store.set('welcome-skipped', '1') } catch { /* asks again next time */ } await close(); await patchA({ welcome: false }) }} />
+                </Box>
+              </Box>
+            )) : null}
+
+            {wizard === 'api' ? card('Ключі застосунку Telegram', (
+              <Box flexDirection="column">
+                <Text color={C.sub}>Раз на всі акаунти. Візьми їх на my.telegram.org → API development tools.</Text>
+                <Box flexDirection="column" paddingTop={1}>
+                  <Input key="api-id" label="api_id" placeholder="число, напр. 1234567" autoFocus onInput={(v: string) => { apiKeys.id = v }} onSubmit={(v: string) => { apiKeys.id = v }} />
+                  <Input key="api-hash" label="api_hash" placeholder="32 знаки" onInput={(v: string) => { apiKeys.hash = v }} onSubmit={(v: string) => { apiKeys.hash = v; void saveApi($) }} />
+                </Box>
+                <Box flexDirection="row" columnGap={1}>
+                  <Button key="api-save" label="Далі" variant="primary" onPress={() => saveApi($)} />
+                  <Button key="api-no" plain label="Скасувати" onPress={() => patchA({ adding: false, welcome: false, error: undefined })} />
+                </Box>
+                <Text color={C.sub}>Ключі лягають у файл налаштувань на цьому комп'ютері й нікуди не надсилаються.</Text>
+              </Box>
+            )) : null}
+
+            {wizard === 'name' ? card(none ? 'Який акаунт підключаємо?' : 'Як назвати акаунт?', (
+              <Box flexDirection="column">
+                <Text color={C.sub}>Коротка назва латиницею: нею Claude розрізняє акаунти.</Text>
+                {free.length ? (
+                  <Box flexDirection="column" paddingTop={1}>
+                    <Text color={C.text}>Вже у списку, ще не підключені:</Text>
+                    <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+                      {free.map((a, k) => <Button key={`free-${a.name}`} label={a.label && a.label !== a.name ? `${a.name} · ${a.label}` : a.name} variant={k === 0 ? 'primary' : undefined} onPress={() => addNamed(a.name)} />)}
+                    </Box>
+                  </Box>
+                ) : null}
+                {ideas.length ? (
+                  <Box flexDirection="column" paddingTop={1}>
+                    <Text color={C.text}>{free.length ? 'Або новий:' : 'Швидкий вибір:'}</Text>
+                    <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
+                      {ideas.map((n, k) => <Button key={`idea-${n}`} label={n} variant={!free.length && k === 0 ? 'primary' : undefined} onPress={() => addNamed(n)} />)}
+                    </Box>
+                  </Box>
+                ) : null}
+                <Box flexDirection="column" paddingTop={1}>
+                  <Input key="acc-new" label="своя" placeholder="назва, напр. shop-2 (Enter)" submitLabel="далі" onSubmit={(v: string) => addNamed(v)} />
+                </Box>
+                {ACC_NOTE ? <Text color={C.sub}>{ACC_NOTE}</Text> : null}
+                <Button key="acc-new-no" plain label="Скасувати" onPress={cancelAdd} />
+              </Box>
+            )) : null}
+
+            {wizard === 'qr' && lg ? card(`Вхід · ${lg.acc}`, (
+              <Box flexDirection="column">
+                {lg.phase === 'starting' ? <Text color={C.sub}>↻ прошу код у Telegram…</Text> : null}
+                {lg.phase === 'qr' && lg.rows ? (
+                  <Box flexDirection="column">
+                    <Box flexDirection="column" paddingTop={1}>
+                      <Text color={C.text}><Text bold color={C.accent}>1</Text>  Відкрий Telegram на телефоні</Text>
+                      <Text color={C.text}><Text bold color={C.accent}>2</Text>  Налаштування → Пристрої → Підключити пристрій</Text>
+                      <Text color={C.text}><Text bold color={C.accent}>3</Text>  Наведи камеру на код</Text>
+                    </Box>
+                    <Box flexDirection="column" alignSelf="center" marginY={1}>
+                      {lg.rows.map((row, k) => <Text key={`qr-${k}`} color="#000000" backgroundColor="#ffffff">{row}</Text>)}
+                    </Box>
+                    <Box justifyContent="center"><Text color={C.sub}>{lg.expires ? `код діє до ${hms(lg.expires)} і оновиться сам` : ''}</Text></Box>
+                  </Box>
+                ) : null}
+                {lg.phase === 'password' ? (
+                  <Box flexDirection="column" paddingTop={1}>
+                    <Text color={C.sent}>✓ Код прийнято</Text>
+                    <Text color={C.text}>Увімкнено двоетапну перевірку: введи хмарний пароль.</Text>
+                    <Input
+                      key={`pw-${lg.acc}`}
+                      label="пароль"
+                      placeholder="хмарний пароль (Enter)"
+                      submitLabel="увійти"
+                      autoFocus
+                      onSubmit={async (v: string) => {
+                        if (!loginChild || !v) return
+                        await update($, accounts, x => ({ ...x, login: x.login ? { ...x.login, phase: 'checking' as const } : x.login }))
+                        try { await $.process.send({ token: loginChild, text: `${v}\n` }) } catch { /* the reader reports the exit */ }
+                      }}
+                    />
+                    <Text color={C.sub}>Пароль видно, поки набираєш. Він іде лише в Telegram і ніде не зберігається.</Text>
+                  </Box>
+                ) : null}
+                {lg.phase === 'checking' ? <Text color={C.sub}>↻ перевіряю пароль…</Text> : null}
+                {lg.phase === 'ok' ? (
+                  <Box flexDirection="column" paddingY={1}>
+                    <Text bold color={C.sent}>✓ Підключено{lg.text ? `: ${lg.text}` : ''}</Text>
+                    <Text color={C.sub}>Тепер Claude може читати чати цього акаунта й готувати драфти.</Text>
+                  </Box>
+                ) : null}
+                {lg.phase === 'error' ? <Box paddingY={1}><Text color={C.warn}>Не вдалося: {lg.text ?? ''}</Text></Box> : null}
+                <Box flexDirection="row" columnGap={1}>
+                  {lg.phase === 'ok' ? <Button key="lg-done" label="Готово" variant="primary" autoFocus onPress={() => patchA({ login: undefined, welcome: false })} /> : null}
+                  {lg.phase === 'error' ? <Button key="lg-retry" label="Спробувати ще" variant="primary" onPress={() => startLogin($, lg.acc)} /> : null}
+                  {lg.phase !== 'ok' ? <Button key="lg-stop" plain label={lg.phase === 'error' ? 'Закрити' : 'Скасувати вхід'} onPress={cancelAdd} /> : null}
+                </Box>
+              </Box>
+            )) : null}
+          </Box>
+        )
+      }
+
+      // ---- The list ----
       return (
         <Box flexDirection="column" backgroundColor={C.chatBg}>
-          <Box flexDirection="row" justifyContent="space-between" backgroundColor={C.headBg} paddingX={1}>
-            <Text bold color={C.text}>Акаунти Telegram</Text>
-            <Box flexDirection="row" gap={1}>
-              <Button key="acc-refresh" plain dimColor label="↻" onPress={() => loadAccounts($)} />
-              <Button key="acc-back" plain dimColor label="← назад" onPress={close} />
-            </Box>
-          </Box>
+          {head('Акаунти Telegram')}
           {av.state === 'loading' && !av.list.length ? <Box paddingX={1}><Text color={C.sub}>↻ перевіряю сесії…</Text></Box> : null}
           {av.state === 'error' ? <Box paddingX={1}><Text color={C.warn}>акаунти не прочитались: {av.error ?? ''}</Text></Box> : null}
           {av.state !== 'error' && av.error ? <Box paddingX={1}><Text color={C.warn}>{av.error}</Text></Box> : null}
           {av.busy ? <Box paddingX={1}><Text color={C.warn}>{av.busy}</Text></Box> : null}
           {av.list.map(a => {
             const st = stateOf(a)
-            const mine = lg?.acc === a.name ? lg : undefined
             return (
               <Box key={`acc-${a.name}`} flexDirection="column" paddingX={1} paddingTop={1}>
                 <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
-                  <Box flexShrink={1}><Text bold color={C.accent} wrap="truncate">{st.on ? '● ' : '○ '}{a.name}{a.label && a.label !== a.name ? ` · ${a.label}` : ''}</Text></Box>
+                  <Box flexShrink={1}><Text bold color={st.on ? C.accent : C.sub} wrap="truncate">{st.on ? '● ' : '○ '}{a.name}{a.label && a.label !== a.name ? ` · ${a.label}` : ''}</Text></Box>
                   <Box flexShrink={0}><Text color={C.sub}>{a.scope ? `сфера ${a.scope}` : 'змішаний'}</Text></Box>
                 </Box>
-                <Text color={st.color} wrap="truncate">{st.text}</Text>
-                {mine ? (
-                  <Box flexDirection="column" paddingTop={1}>
-                    {mine.phase === 'starting' ? <Text color={C.sub}>↻ прошу код у Telegram…</Text> : null}
-                    {mine.phase === 'qr' && mine.rows ? (
-                      <Box flexDirection="column">
-                        <Text color={C.text}>Telegram → Налаштування → Пристрої → Підключити пристрій:</Text>
-                        <Box flexDirection="column" alignSelf="flex-start" marginTop={1} marginBottom={1}>
-                          {mine.rows.map((row, k) => <Text key={`qr-${k}`} color="#000000" backgroundColor="#ffffff">{row}</Text>)}
-                        </Box>
-                        <Text color={C.sub}>{mine.expires ? `код діє до ${hms(mine.expires)}, далі оновиться сам` : ''}</Text>
-                      </Box>
-                    ) : null}
-                    {mine.phase === 'password' ? (
-                      <Box flexDirection="column">
-                        <Text color={C.warn}>Код прийнято. Увімкнено двоетапну перевірку: введи хмарний пароль.</Text>
-                        <Text color={C.sub}>Пароль видно, поки набираєш; він іде лише в Telegram і ніде не зберігається.</Text>
-                        <Input
-                          key={`pw-${a.name}`}
-                          placeholder="хмарний пароль (Enter)"
-                          submitLabel="увійти"
-                          autoFocus
-                          onSubmit={async (v: string) => {
-                            if (!loginChild || !v) return
-                            await update($, accounts, x => ({ ...x, login: x.login ? { ...x.login, phase: 'checking' as const } : x.login }))
-                            try { await $.process.send({ token: loginChild, text: `${v}\n` }) } catch { /* the reader reports the exit */ }
-                          }}
-                        />
-                      </Box>
-                    ) : null}
-                    {mine.phase === 'checking' ? <Text color={C.sub}>↻ перевіряю пароль…</Text> : null}
-                    {mine.phase === 'ok' ? <Text color={C.sent}>✓ Підключено{mine.text ? `: ${mine.text}` : ''}</Text> : null}
-                    {mine.phase === 'error' ? <Text color={C.warn}>Не вдалося: {mine.text ?? ''}</Text> : null}
-                    {mine.phase === 'ok' || mine.phase === 'error'
-                      ? <Button key={`lg-done-${a.name}`} plain label="Закрити" onPress={() => patchA({ login: undefined })} />
-                      : <Button key={`lg-stop-${a.name}`} plain label="Скасувати вхід" onPress={async () => { await stopLogin($); await patchA({ login: undefined }) }} />}
-                  </Box>
-                ) : av.confirm === `logout:${a.name}` || av.confirm === `remove:${a.name}` ? (
-                  <Box flexDirection="column">
+                <Text color={st.color} wrap="truncate">  {st.text}</Text>
+                {av.confirm === `logout:${a.name}` || av.confirm === `remove:${a.name}` ? (
+                  <Box flexDirection="column" marginTop={1} width={cardW} borderStyle="round" borderColor={C.warn} paddingX={1}>
                     <Text color={C.warn}>{av.confirm.startsWith('logout')
                       ? `Вийти з ${a.name}? Сесію буде закрито в Telegram і видалено з цього комп'ютера.`
                       : `Прибрати ${a.name} зі списку${a.session ? ' і вийти з нього' : ''}?`}</Text>
@@ -711,34 +874,18 @@ export const register: Register = on => {
                     </Box>
                   </Box>
                 ) : (
-                  <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-                    {!st.on ? <Button key={`qr-${a.name}`} label="Підключити за QR" variant="primary" onPress={() => startLogin($, a.name)} /> : null}
+                  <Box flexDirection="row" flexWrap="wrap" columnGap={1} paddingLeft={2}>
+                    {!st.on ? <Button key={`qr-${a.name}`} label="Підключити за QR" variant="primary" onPress={() => (av.needApi ? patchA({ adding: true, error: undefined }) : startLogin($, a.name))} /> : null}
                     {a.session ? <Button key={`out-${a.name}`} plain label="Вийти" onPress={() => patchA({ confirm: `logout:${a.name}` })} /> : null}
-                    {av.list.length > 1 ? <Button key={`rm-${a.name}`} plain label="Прибрати" onPress={() => patchA({ confirm: `remove:${a.name}` })} /> : null}
+                    {a.extra ? <Button key={`rm-${a.name}`} plain label="Прибрати" onPress={() => patchA({ confirm: `remove:${a.name}` })} /> : null}
                   </Box>
                 )}
               </Box>
             )
           })}
           <Box flexDirection="column" paddingX={1} paddingTop={1}>
-            {av.adding ? (
-              <Box flexDirection="column">
-                <Text color={C.sub}>Назва латиницею (shop, team-2). Далі підключиш його за QR.</Text>
-                <Input
-                  key="acc-new"
-                  placeholder="назва акаунта (Enter)"
-                  submitLabel="додати"
-                  autoFocus
-                  onSubmit={async (v: string) => {
-                    const name = v.trim().toLowerCase()
-                    if (!/^[a-z0-9][a-z0-9_-]{0,23}$/.test(name)) { await patchA({ error: 'назва: латинські малі літери, цифри, - і _, до 24 знаків' }); return }
-                    if (await accountCmd($, `додаю ${name}…`, ['account-add', name])) { await patchA({ adding: false }); void startLogin($, name) }
-                  }}
-                />
-                <Button key="acc-new-no" plain label="Не додавати" onPress={() => patchA({ adding: false, error: undefined })} />
-              </Box>
-            ) : <Button key="acc-add" label="+ Додати акаунт" onPress={() => patchA({ adding: true, error: undefined })} />}
-            <Text color={C.sub}>Сесії лежать у теці налаштувань tg-chat; кожна дає повний доступ до акаунта.</Text>
+            <Box flexDirection="row"><Button key="acc-add" label="+ Додати акаунт" onPress={() => patchA({ adding: true, error: undefined })} /></Box>
+            <Text color={C.sub}>Кожна сесія дає повний доступ до акаунта: тримай теку налаштувань приватною.</Text>
           </Box>
         </Box>
       )

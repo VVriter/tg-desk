@@ -6,6 +6,7 @@
 Setup
   login [--qr]                       create the session of --acc: phone + code, or --qr = a QR code right in the terminal
                                      (uv run … --with qrcode), scanned in Telegram → Settings → Devices
+  setup [--status]                   api_id and api_hash from stdin (two lines) → telegram.env; --status says if they are set
   accounts [--check] [--json]        the accounts of config.json, which are connected and (--check) whose they are
   account-add <name> [--label] [--scope]    a new account in config.json (then: --acc <name> login --qr)
   logout <name> / account-remove <name>     end the session at Telegram and delete its file / also drop it from config.json
@@ -340,7 +341,7 @@ async def accounts(a):
     """The accounts of config.json: is there a session, and with --check whose account it is."""
     rows = []
     for name, conf in cf.ACCOUNTS.items():
-        row = {'name': name, 'label': conf.get('label') or name, 'scope': conf.get('scope') or '', 'session': cf.has_session(name)}
+        row = {'name': name, 'label': conf.get('label') or name, 'scope': conf.get('scope') or '', 'session': cf.has_session(name), 'extra': len(cf.ACCOUNTS) > 1}
         if row['session'] and a.check:
             try:
                 c = await client(name)
@@ -359,6 +360,26 @@ async def accounts(a):
     for r in rows:
         state = 'немає сесії' if not r['session'] else r.get('error') or ('сесія не активна' if r.get('authorized') is False else ' '.join(x for x in (r.get('who'), f"@{r['username']}" if r.get('username') else '', r.get('phone')) if x) or 'є сесія')
         print(f"{r['name']:<12} {r['label']:<14} {('сфера ' + r['scope']) if r['scope'] else 'змішаний':<16} {state}")
+    return 0
+
+
+def setup(a):
+    """The API keys of the skill. --status: {"api": bool} for the pane. Otherwise two lines on stdin, api_id and api_hash → telegram.env (0600)."""
+    path = os.path.join(cf.CONF_DIR, 'telegram.env')
+    if a.status:
+        ok = False
+        try:
+            e = cf.tg_env(); ok = bool(int(e.get('TG_API_ID', 0)) and e.get('TG_API_HASH'))
+        except (SystemExit, ValueError):
+            pass
+        print(json.dumps({'api': ok})); return 0
+    api_id, api_hash = sys.stdin.readline().strip(), sys.stdin.readline().strip()
+    if not api_id.isdigit() or not re.fullmatch(r'[0-9a-f]{32}', api_hash):
+        print('api_id має бути числом, api_hash: 32 знаки 0-9a-f (my.telegram.org → API development tools)'); return 2
+    os.makedirs(cf.CONF_DIR, mode=0o700, exist_ok=True)
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+        f.write(f'TG_API_ID={api_id}\nTG_API_HASH={api_hash}\n')
+    print(f'ключі збережено → {path}')
     return 0
 
 
@@ -410,6 +431,8 @@ async def run(a):
         return await accounts(a)
     if a.cmd == 'account-add':
         return account_add(a)
+    if a.cmd == 'setup':
+        return setup(a)
     if a.cmd in ('logout', 'account-remove'):
         return await account_off(a)
     # `who` and people keys may switch the account
@@ -713,6 +736,7 @@ def main():
     sp = p.add_subparsers(dest='cmd', required=True)
     lg = sp.add_parser('login'); lg.add_argument('--qr', action='store_true', help='QR code in the terminal instead of phone + code'); lg.add_argument('--json', action='store_true', help='JSON events for the pane (with --qr)')
     ac = sp.add_parser('accounts'); ac.add_argument('--json', action='store_true'); ac.add_argument('--check', action='store_true', help='connect and say whose account each session is')
+    sp.add_parser('setup').add_argument('--status', action='store_true')
     aa = sp.add_parser('account-add'); aa.add_argument('name'); aa.add_argument('--label'); aa.add_argument('--scope')
     sp.add_parser('logout').add_argument('name'); sp.add_parser('account-remove').add_argument('name')
     w = sp.add_parser('who'); w.add_argument('query')
@@ -746,7 +770,7 @@ def main():
     dl = sp.add_parser('delete'); dl.add_argument('chat'); dl.add_argument('ids', type=int, nargs='+')
     a = p.parse_args()
     os.makedirs(os.path.dirname(LOCK), mode=0o700, exist_ok=True)
-    if a.cmd in ('login', 'account-add'):                              # touch no live session: no need to hold the others up while a QR waits
+    if a.cmd in ('login', 'account-add', 'setup'):                           # touch no live session: no need to hold the others up while a QR waits
         sys.exit(asyncio.run(run(a)))
     with open(LOCK, 'w') as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)

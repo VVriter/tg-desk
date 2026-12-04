@@ -34,22 +34,20 @@ The repository has two parts:
 
 You need Claude Code with mod support, Python 3.10+ and [uv](https://docs.astral.sh/uv/). `ffmpeg` (thumbnails, voice) and Telegram Premium (voice transcripts) are optional.
 
-1. Get `api_id` and `api_hash` at <https://my.telegram.org> ("API development tools") and save them:
-
-       mkdir -p ~/.config/tg-chat && chmod 700 ~/.config/tg-chat
-       printf 'TG_API_ID=<your api_id>\nTG_API_HASH=<your api_hash>\n' > ~/.config/tg-chat/telegram.env
-       chmod 600 ~/.config/tg-chat/telegram.env
-
-2. Install the skill and log in to Telegram. A QR code is drawn right in the terminal: scan it in Telegram → Settings → Devices → Link Desktop Device.
+1. Install the skill and load the mod: link the skill, add the `plugin/` folder to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`, and start a session.
 
        ln -s "$PWD/skills/tg-chat" ~/.claude/skills/tg-chat
-       uv run -q --with "telethon>=1.40" --with qrcode python -I skills/tg-chat/scripts/tg.py --acc personal login --qr
-
-   Without `--qr` it asks for the phone number, the code and the 2FA password. Later, `/tg-accounts` in the pane lists your accounts and connects, adds or logs out of one.
-
-3. Load the mod: add the `plugin/` folder to `CLAUDE_CODE_PLUGIN_DIRS` in the `env` block of `~/.claude/settings.json`, start a session and run `/tg-draft`.
 
        { "env": { "CLAUDE_CODE_PLUGIN_DIRS": "/path/to/tg-draft/plugin" } }
+
+2. Connect your first account. On the first start the pane opens by itself and walks you through it:
+   - **Keys**: paste `api_id` and `api_hash` from <https://my.telegram.org> ("API development tools"). Once for all accounts.
+   - **Name**: pick `personal`, `work` or type your own.
+   - **QR code**: it is drawn right in the terminal. Scan it in Telegram → Settings → Devices → Link Desktop Device.
+
+   Later, `/tg-accounts` lists your accounts and connects, adds or logs out of one. Prefer the command line? See [docs/configuration.md](docs/configuration.md#managing-accounts).
+
+3. Ask Claude to answer someone in Telegram, or run `/tg-draft` to see who is waiting.
 
 4. Optional, for the inbox: say which chats are work and keep the local copy fresh. See [docs/configuration.md](docs/configuration.md).
 
