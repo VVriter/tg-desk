@@ -1,0 +1,68 @@
+# Configuration and details
+
+## Configuration
+
+Everything lives in the config folder, `~/.config/tg-chat` unless
+`TG_CHAT_HOME` says otherwise.
+
+| File | Purpose |
+| --- | --- |
+| `telegram.env` | `TG_API_ID` and `TG_API_HASH`. Required. |
+| `<account>.session` | Telethon session of an account, written by `tg.py --acc <account> login`. |
+| `config.json` | Accounts, scopes, ticket prefixes. Optional. Example: [skills/tg-chat/config.example.json](../skills/tg-chat/config.example.json). |
+| `people.json` | Contacts book: a short key for a person, so Claude can say `tg.py read олена`. Optional. Example: [skills/tg-chat/people.example.json](../skills/tg-chat/people.example.json). |
+
+Without `config.json` there are two accounts and one scope:
+
+- account `personal` (session `personal.session`): a mixed account, where only
+  the chats in the Telegram folder «Робота» count as work;
+- account `work` (session `work.session`): a dedicated account, where every
+  private chat and group counts as work;
+- scope `work`: Telegram folder «Робота».
+
+`config.json` keys (a key you set replaces its default as a whole):
+
+- `accounts`: name → `{"session": "<file>", "label": "<text>", "scope": "<scope>"}`.
+  With `scope` the account is dedicated to that scope; without it, work chats
+  are the ones in the scopes' Telegram folders.
+- `scopes`: name → an object with
+  - `folder`: the title of the Telegram folder that holds this scope's chats;
+  - `title`: how to name the scope in digests and in the pane (default: the folder);
+  - `keywords`: a regular expression of words that name this scope. It drives
+    the "do not mix contexts" guard in `tg.py send` and the suggestion of new
+    work groups by title. Without it both are off;
+  - `cwd`: a list of path fragments. A Claude session whose working directory
+    contains one of them sees only this scope in the digest and the inbox;
+  - `tickets`: `true` to track ticket keys in this scope's chats
+    (`tgwork.py task`, `mentions`) and keep a month of their history.
+- `ticket_prefixes`: for example `["PROJ"]` to recognise `PROJ-123`. Empty:
+  any `UPPERCASE-123` key.
+
+A scope cannot be named `all`, `personal` or `ignore`.
+
+Entries of `people.json`: `acc` (account), `id` (Telegram id), `note`, and
+optionally `role` (shown by `tgwork.py task`), `client` (`true` turns on quiet
+hours and removes bold) and `tz` (the client's time zone).
+
+Other locations: the sent journal, follow-ups and the lock are in
+`~/.local/state/tg-chat`; the local copy of the work chats is in
+`~/.local/share/tg-work`.
+
+## Notes
+
+- Times are Kyiv time (UTC+2 in the scripts, `Europe/Kyiv` in the pane).
+- `tg.py send` replaces long dashes with commas and refuses a greeting when
+  you already wrote in that chat today. These are deliberate defaults of the
+  skill.
+- Tests of the mod: `claude plugin test plugin`.
+
+## Keeping the inbox fresh
+
+`tgwork.py sync` updates the local copy of the work chats. For a sync every 10 minutes, copy `skills/tg-chat/systemd/tg-work.service` and `tg-work.timer` to `~/.config/systemd/user/`, check the paths in the service file, and run `systemctl --user enable --now tg-work.timer`.
+
+For a digest of the work chats at the start of each Claude Code session, add a `SessionStart` hook to `~/.claude/settings.json`:
+
+    { "hooks": { "SessionStart": [ { "hooks": [ { "type": "command",
+        "command": "python3 -I ~/.claude/skills/tg-chat/scripts/tgwork.py digest --hook" } ] } ] } }
+
+If the skill is not in `~/.claude/skills/tg-chat` and not beside the plugin as in this repository, set `TG_CHAT_SCRIPTS` to the folder with `tg.py`.
