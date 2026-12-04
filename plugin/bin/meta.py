@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""File facts for the tg-draft pane: name, size, kind and, for photos and videos,
+"""File facts for the tg-desk pane: name, size, kind and, for photos and videos,
 a PNG thumbnail (via ffmpeg) with its size. Prints a JSON list, one entry per path."""
 import hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
 
 PHOTO = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic'}
 VIDEO = {'mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v'}
 AUDIO = {'mp3', 'ogg', 'oga', 'opus', 'm4a', 'wav', 'flac'}
-THUMBS = os.path.join(tempfile.gettempdir(), 'tg-draft-thumbs')
+THUMBS = os.path.join(tempfile.gettempdir(), 'tg-desk-thumbs')
 # Telegram crops a very tall photo to about 4:5 and a very wide one to about 5:2, from the top
 VF = "scale='min(640,iw)':-2,crop=w='min(iw,ih*2.5)':h='min(ih,iw*1.25)':x=0:y=0"
 

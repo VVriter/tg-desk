@@ -1,12 +1,12 @@
 {
-  "name": "tg-draft",
-  "description": "tg-draft: answer Telegram from Claude Code with a draft you approve",
+  "name": "tg-desk",
+  "description": "Telegram Desk: answer Telegram from Claude Code with a draft you approve",
   "owner": {
     "name": "VVriter"
   },
   "plugins": [
     {
-      "name": "tg-draft",
+      "name": "tg-desk",
       "source": "./plugin",
       "description": "Answer Telegram from Claude Code: Claude drafts, you approve in a pane beside the chat"
     }

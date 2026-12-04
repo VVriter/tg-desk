@@ -598,7 +598,7 @@ async def run(a):
                 msgs = [m for m in await c.get_messages(ent, ids=[int(x) for x in a.ids.split(',')]) if m]
             else:
                 msgs = list(reversed([m async for m in c.iter_messages(ent, limit=a.limit)]))
-            if a.json:  # for the tg-draft pane: the chat as structured rows
+            if a.json:  # for the tg-desk pane: the chat as structured rows
                 byid = {m.id: m for m in msgs}
                 rows = []
                 for m in msgs:
@@ -744,7 +744,7 @@ def main():
     r = sp.add_parser('read'); r.add_argument('chat'); r.add_argument('--limit', type=int, default=30)
     r.add_argument('--download'); r.add_argument('--full', action='store_true'); r.add_argument('--ids'); r.add_argument('--transcribe', action='store_true')
     r.add_argument('--images', action='store_true', help='save photos so Claude can look at them')
-    r.add_argument('--json', action='store_true', help='structured rows (the tg-draft pane)')
+    r.add_argument('--json', action='store_true', help='structured rows (the tg-desk pane)')
     ib = sp.add_parser('inbox'); ib.add_argument('--hours', type=float, default=4); ib.add_argument('--folders', help='Telegram folder titles, comma-separated (default: the folders of every scope)'); ib.add_argument('--all', action='store_true'); ib.add_argument('--groups', action='store_true'); ib.add_argument('--days', type=float, default=14)
     fu = sp.add_parser('followup'); fu.add_argument('chat'); fu.add_argument('--in', dest='when', default='3d', help='3d / 48h'); fu.add_argument('--note')
     sp.add_parser('followups')

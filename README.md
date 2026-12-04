@@ -1,10 +1,10 @@
-# tg-draft
+# Telegram Desk
 
 Answer Telegram from Claude Code. Claude reads the chat and writes the reply, you see it in a pane beside the conversation exactly as Telegram will show it, and nothing is sent until you press **Send**.
 
-[![Watch the demo: tg-draft in 60 seconds](media/tg-draft-preview.gif)](media/tg-draft-en.mp4)
+[![Watch the demo: Telegram Desk in 75 seconds](media/tg-desk-preview.gif)](media/tg-desk-en.mp4)
 
-**[Watch the full demo with sound (1 min)](media/tg-draft-en.mp4)** · [Ukrainian version](media/tg-draft.mp4)
+**[Watch the full demo with sound (75 s)](media/tg-desk-en.mp4)** · [Ukrainian version](media/tg-desk.mp4)
 
 ## What you get
 
@@ -22,7 +22,7 @@ The repository has two parts:
 
 | Folder | What it is |
 | --- | --- |
-| `plugin/` | `tg-draft`, a Claude Code mod: the pane, the `mcp__tg-draft__show` tool and the `/tg-draft` command. |
+| `plugin/` | `tg-desk`, a Claude Code mod: the pane, the `mcp__tg-desk__show` tool and the `/tg-desk` command. |
 | `plugin/skills/tg-chat/` | `tg-chat`, a Claude Code skill: instructions for Claude plus `tg.py` (read and send with your own account through Telethon) and `tgwork.py` (a local, read-only copy of your work chats for the inbox). |
 
 1. You ask Claude to answer a chat, or press **Draft reply** in the inbox.
@@ -36,9 +36,9 @@ You need Claude Code with mod support, Python 3.10+ and [uv](https://docs.astral
 
 1. Install the plugin. At the prompt of a Claude Code session:
 
-       /plugin install tg-draft --marketplace VVriter/tg-draft
+       /plugin install tg-desk --marketplace VVriter/tg-desk
 
-   Or from a shell: `claude plugin install tg-draft --marketplace VVriter/tg-draft`. The plugin carries the pane and the `tg-chat` skill, nothing else to copy.
+   Or from a shell: `claude plugin install tg-desk --marketplace VVriter/tg-desk`. The plugin carries the pane and the `tg-chat` skill, nothing else to copy.
 
 2. Connect your first account. On the first start the pane opens by itself and walks you through it:
    - **Keys**: paste `api_id` and `api_hash` from <https://my.telegram.org> ("API development tools"). Once for all accounts.
@@ -47,7 +47,7 @@ You need Claude Code with mod support, Python 3.10+ and [uv](https://docs.astral
 
    Later, `/tg-accounts` lists your accounts and connects, adds or logs out of one. Prefer the command line? See [docs/configuration.md](docs/configuration.md#managing-accounts).
 
-3. Ask Claude to answer someone in Telegram, or run `/tg-draft` to see who is waiting.
+3. Ask Claude to answer someone in Telegram, or run `/tg-desk` to see who is waiting.
 
 4. The inbox fills by itself: the pane keeps a local, read-only copy of your work chats and refreshes it every 10 minutes. Which chats count as work is set by a Telegram folder, see [docs/configuration.md](docs/configuration.md).
 

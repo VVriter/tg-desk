@@ -1,11 +1,11 @@
 {
-  "name": "tg-draft",
+  "name": "tg-desk",
   "version": "0.2.0",
   "description": "Answer Telegram from Claude Code: a pane shows each draft as Telegram will, you press Send; accounts connect by QR code",
   "types": "./types/index.d.ts",
   "author": {
     "name": "VVriter"
   },
-  "repository": "https://github.com/VVriter/tg-draft",
+  "repository": "https://github.com/VVriter/tg-desk",
   "license": "MIT"
 }

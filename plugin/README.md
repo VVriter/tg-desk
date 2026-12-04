@@ -1,4 +1,4 @@
-# tg-draft
+# Telegram Desk
 
 Claude Code mod: a small pane beside the chat that shows every Telegram draft
 of the `tg-chat` skill as Telegram will show it (dark theme, reply quote,
@@ -6,11 +6,11 @@ the other side's last messages, translation under the bubble), with buttons
 **Надіслати**, **Перегенерувати** (with an optional "what to change" field)
 and **Скасувати**.
 
-The mod sends nothing itself. Claude calls `mcp__tg-draft__show` with the
+The mod sends nothing itself. Claude calls `mcp__tg-desk__show` with the
 draft; a press comes back to Claude as the user's prompt ("Надсилай драфт для …",
 "Перегенеруй драфт для …: …"), and Claude runs the usual flow: re-read the
 chat, then `tg.py send`. A successful `tg.py … send` in Bash marks the draft
-sent; a cancel reaches Claude as context on the next prompt. `/tg-draft`
+sent; a cancel reaches Claude as context on the next prompt. `/tg-desk`
 opens the pane.
 
 The pane reads the chat itself (`tg.py read --json`: last messages, voice

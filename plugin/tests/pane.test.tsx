@@ -1,14 +1,14 @@
 import { expect, test } from 'claude-code/testing'
 
 const PANE = {
-  plugin: 'tg-draft',
+  plugin: 'tg-desk',
   component: 'Pane',
-  requestId: 'tg-draft',
-  props: { title: 'TG драфт', isFocused: false, bodyColumns: 52, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  requestId: 'tg-desk',
+  props: { title: 'Telegram Desk', isFocused: false, bodyColumns: 52, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
 } as const
 
 const DRAFT = {
-  tool: 'mcp__tg-draft__show',
+  tool: 'mcp__tg-desk__show',
   chat: 'Марко',
   target: 'марко',
   account: 'work',
@@ -17,8 +17,8 @@ const DRAFT = {
 }
 
 function engine(on: any, submitted: string[]) {
-  on('command.register', () => ({ value: { command: 'tg-draft' } }))
-  on('tool.register', () => ({ value: { tool: 'mcp__tg-draft__show' } }))
+  on('command.register', () => ({ value: { command: 'tg-desk' } }))
+  on('tool.register', () => ({ value: { tool: 'mcp__tg-desk__show' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
@@ -131,7 +131,7 @@ test('a tg.py send in the transcript is drawn as a Telegram card', async ($, on)
   engine(on, [])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({
-    plugin: 'tg-draft',
+    plugin: 'tg-desk',
     surface: 'terminal',
     component: 'ToolUse',
     requestId: 'tu1',
@@ -187,7 +187,7 @@ test('with no draft the pane is the inbox: draft, 👍, hide, remind tomorrow', 
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   }) as any)
   await $.session.start({ cwd: '/home/user/code/acme/app', surface: 'terminal', isInteractive: true })
-  await ($ as any).command.run({ command: 'tg-draft', args: '' })
+  await ($ as any).command.run({ command: 'tg-desk', args: '' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: 'inbox-refresh' })
   expect(await ui.find({ type: 'Text', text: /Чекають на тебе · 3/ })).toBeDefined()

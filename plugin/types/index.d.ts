@@ -140,7 +140,7 @@ export type Accounts = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'tg-draft': {
+    'tg-desk': {
       drafts: Shaped<Draft[]>
       /** Notes for the model on the user's next prompt (a draft cancelled in the pane). */
       notes: Shaped<string[]>

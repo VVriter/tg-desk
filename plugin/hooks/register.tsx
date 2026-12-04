@@ -9,14 +9,14 @@ import type { AccountRow, Accounts, ChatRow, Draft, DraftMessage, FileInfo, Inbo
 // Claude as the user's own prompt, and Claude runs the usual tg-chat flow (re-read the
 // chat, then tg.py send). A tg.py send seen in Bash marks the draft as sent.
 
-const PANE = 'tg-draft'
+const PANE = 'tg-desk'
 const TOOL = 'show'
 
-const drafts = atom({ plugin: 'tg-draft', key: 'drafts' } as const, [], { shape: 'drafts-3' })
-const notes = atom({ plugin: 'tg-draft', key: 'notes' } as const, [], { shape: 'notes-1' })
-const inbox = atom({ plugin: 'tg-draft', key: 'inbox' } as const, { state: 'loading', at: 0, items: [] } as Inbox, { shape: 'inbox-1' })
+const drafts = atom({ plugin: 'tg-desk', key: 'drafts' } as const, [], { shape: 'drafts-3' })
+const notes = atom({ plugin: 'tg-desk', key: 'notes' } as const, [], { shape: 'notes-1' })
+const inbox = atom({ plugin: 'tg-desk', key: 'inbox' } as const, { state: 'loading', at: 0, items: [] } as Inbox, { shape: 'inbox-1' })
 
-const accounts = atom({ plugin: 'tg-draft', key: 'accounts' } as const, { open: false, state: 'idle', list: [] } as Accounts, { shape: 'accounts-1' })
+const accounts = atom({ plugin: 'tg-desk', key: 'accounts' } as const, { open: false, state: 'idle', list: [] } as Accounts, { shape: 'accounts-1' })
 
 // Telegram dark ("Night") palette
 const C = {
@@ -477,8 +477,8 @@ async function offerFirstAccount($: any): Promise<void> {
     if (list.some(a => a.session)) return
     const needApi = !(await checkApi($))
     await update($, accounts, x => ({ ...x, open: true, welcome: true, needApi, state: 'ok' as const, list }))
-    await $.ui.open({ id: PANE, title: 'TG драфт', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
-    $.ui.toast('Telegram ще не підключено: відкрив майстер у панелі TG-драфтів')
+    await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
+    $.ui.toast('Telegram ще не підключено: відкрив майстер у панелі Telegram Desk')
   } catch { /* the pane still has ⚙ акаунти */ }
 }
 
@@ -551,7 +551,7 @@ export const register: Register = on => {
       name: TOOL,
       isDeferred: false,
       description: [
-        'Shows a Telegram draft to the user in the "TG драфт" pane, drawn as Telegram will show it, with buttons',
+        'Shows a Telegram draft to the user in the "Telegram Desk" pane, drawn as Telegram will show it, with buttons',
         'Надіслати / Перегенерувати / Скасувати. Call it every time you present a TG draft (tg-chat skill),',
         'in addition to the draft in your chat reply. It sends nothing. A press comes back to you as the user\'s prompt:',
         '"Надсилай…" = approval of exactly that text (then re-read the chat and send with tg.py as usual);',
@@ -596,27 +596,27 @@ export const register: Register = on => {
         },
       },
     })
-    await $.command.register({ name: 'tg-draft', description: 'Показати панель TG-драфтів' })
+    await $.command.register({ name: 'tg-desk', description: 'Показати панель Telegram Desk' })
     await $.command.register({ name: 'tg-accounts', description: 'Акаунти Telegram: підключити за QR, вийти, додати' })
     return next(e)
   })
 
-  on('command.run', { command: 'tg-draft' }, async $ => {
+  on('command.run', { command: 'tg-desk' }, async $ => {
     void loadInbox($)
-    await $.ui.open({ id: PANE, title: 'TG драфт', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
-    return { text: 'Панель TG-драфтів відкрита.' }
+    await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
+    return { text: 'Панель Telegram Desk відкрита.' }
   })
 
   on('command.run', { command: 'tg-accounts' }, async $ => {
     await update($, accounts, x => ({ ...x, open: true }))
     void loadAccounts($)
-    await $.ui.open({ id: PANE, title: 'TG драфт', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
-    return { text: 'Акаунти Telegram відкриті в панелі TG-драфтів.' }
+    await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
+    return { text: 'Акаунти Telegram відкриті в панелі Telegram Desk.' }
   })
 
-  on('tool.run', { tool: `mcp__tg-draft__${TOOL}` as any }, async ($: any, e: any) => {
+  on('tool.run', { tool: `mcp__tg-desk__${TOOL}` as any }, async ($: any, e: any) => {
     const draft = toDraft(e as unknown as Record<string, unknown>)
-    if (typeof draft === 'string') return { deny: `tg-draft: ${draft}` }
+    if (typeof draft === 'string') return { deny: `tg-desk: ${draft}` }
     const all = draft.messages.flatMap(m => (m.files ?? []).map(f => f.path))
     if (all.length) {
       try {
@@ -640,11 +640,11 @@ export const register: Register = on => {
       return { ...x, busy: { ...x.busy, [hit.ck]: '' } }
     })
     if (draft.target) $.clock.after(10, () => { void fetchHistory($, draft.id) })
-    const opened = await $.ui.open({ id: PANE, title: 'TG драфт', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
+    const opened = await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
     return {
       result: opened.isPlaced
         ? `Draft for ${draft.chat} is shown in the TG draft pane. Wait for the user: a button press arrives as the user's prompt.${missing.length ? ` Missing files: ${missing.join(', ')}` : ''}`
-        : `Draft stored; the pane is not placed (${'reason' in opened ? opened.reason : 'narrow terminal'}). The user can open it with /tg-draft.`,
+        : `Draft stored; the pane is not placed (${'reason' in opened ? opened.reason : 'narrow terminal'}). The user can open it with /tg-desk.`,
     }
   })
 
@@ -923,7 +923,7 @@ export const register: Register = on => {
         await $.prompt.submit({
           asUser: true,
           text: `Підготуй драфт відповіді в Telegram для ${i.name} (акаунт ${i.acc}, chat ${target(i)}${i.username ? `, @${i.username}` : ''}${i.kind === 'group' ? ', група: реплаєм на повідомлення до мене' : ''}). `
-            + `Чекає ${i.n} повідомл.: ${tail}. Перечитай чат (tg.py --acc ${i.acc} read ${target(i)}), відповідай реплаями, покажи драфт у панелі TG-драфтів; надсилаю лише після мого погодження. (з вхідних у панелі TG-драфтів)`,
+            + `Чекає ${i.n} повідомл.: ${tail}. Перечитай чат (tg.py --acc ${i.acc} read ${target(i)}), відповідай реплаями, покажи драфт у панелі Telegram Desk; надсилаю лише після мого погодження. (з вхідних у панелі Telegram Desk)`,
         })
       }
       const react = async (i: InboxItem) => {
@@ -1020,14 +1020,14 @@ export const register: Register = on => {
       const body = d.edited
         ? `\nТекст змінено в панелі, надсилай рівно так:\n${d.messages.map((m, i) => `${d.messages.length > 1 ? `${i + 1}) ` : ''}${m.text}`).join('\n')}`
         : ''
-      await $.prompt.submit({ text: `Надсилай драфт для ${d.chat} (погоджено кнопкою в панелі TG-драфтів).${when}${body}`, asUser: true })
+      await $.prompt.submit({ text: `Надсилай драфт для ${d.chat} (погоджено кнопкою в панелі Telegram Desk).${when}${body}`, asUser: true })
     }
     const regen = async (d: Draft) => {
       const c = (comments.get(d.id) ?? '').trim()
       comments.delete(d.id)
       await setStatus(d.id, 'regenerating')
       await $.prompt.submit({
-        text: `Перегенеруй драфт для ${d.chat}${c ? `: ${c}` : ''} (з панелі TG-драфтів).`,
+        text: `Перегенеруй драфт для ${d.chat}${c ? `: ${c}` : ''} (з панелі Telegram Desk).`,
         asUser: true,
       })
     }
