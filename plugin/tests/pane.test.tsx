@@ -31,7 +31,7 @@ function engine(on: any, submitted: string[]) {
   on('tool.call', () => ({ result: { stdout: 'sent id 1', stderr: '' } }))
 }
 
-test('a draft is drawn as a Telegram chat with three buttons', async ($, on) => {
+test('a draft is drawn as a Telegram chat with three buttons', { options: { language: 'uk' } }, async ($, on) => {
   const submitted: string[] = []
   engine(on, submitted)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -54,7 +54,7 @@ test('a draft is drawn as a Telegram chat with three buttons', async ($, on) => 
   await ui.unmount()
 })
 
-test('cancel tells the model on the next prompt', async ($, on) => {
+test('cancel tells the model on the next prompt', { options: { language: 'uk' } }, async ($, on) => {
   const submitted: string[] = []
   engine(on, submitted)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -67,7 +67,7 @@ test('cancel tells the model on the next prompt', async ($, on) => {
   await ui.unmount()
 })
 
-test('attachments are drawn as Telegram shows them and open on press', async ($, on) => {
+test('attachments are drawn as Telegram shows them and open on press', { options: { language: 'uk' } }, async ($, on) => {
   const submitted: string[] = []
   const runs: string[][] = []
   engine(on, submitted)
@@ -96,7 +96,7 @@ test('attachments are drawn as Telegram shows them and open on press', async ($,
 })
 
 
-test('the chat, an edit and a later time reach Claude as the user approved them', async ($, on) => {
+test('the chat, an edit and a later time reach Claude as the user approved them', { options: { language: 'uk' } }, async ($, on) => {
   const submitted: string[] = []
   engine(on, submitted)
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/mod' } }))
@@ -132,7 +132,7 @@ test('the chat, an edit and a later time reach Claude as the user approved them'
   await ui.unmount()
 })
 
-test('a tg.py send in the transcript is drawn as a Telegram card', async ($, on) => {
+test('a tg.py send in the transcript is drawn as a Telegram card', { options: { language: 'uk' } }, async ($, on) => {
   engine(on, [])
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({
@@ -157,7 +157,7 @@ test('a tg.py send in the transcript is drawn as a Telegram card', async ($, on)
   await ui.unmount()
 })
 
-test('pings are drawn apart from the text around them', async ($, on) => {
+test('pings are drawn apart from the text around them', { options: { language: 'uk' } }, async ($, on) => {
   const submitted: string[] = []
   engine(on, submitted)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -169,7 +169,7 @@ test('pings are drawn apart from the text around them', async ($, on) => {
   await ui.unmount()
 })
 
-test('with no draft the pane is the inbox: draft, 👍, hide, remind tomorrow', async ($, on) => {
+test('with no draft the pane is the inbox: draft, 👍, hide, remind tomorrow', { options: { language: 'uk' } }, async ($, on) => {
   const submitted: string[] = []
   const runs: string[][] = []
   const now = Math.floor(Date.now() / 1000)
@@ -225,7 +225,7 @@ test('with no draft the pane is the inbox: draft, 👍, hide, remind tomorrow', 
   await ui.unmount()
 })
 
-test('an inbox message unfolds in full, every waiting message with its time', async ($, on) => {
+test('an inbox message unfolds in full, every waiting message with its time', { options: { language: 'uk' } }, async ($, on) => {
   const submitted: string[] = []
   const now = Math.floor(Date.now() / 1000)
   const long = 'Добрий день, дякую за детальний опис! ' + 'Опис проєкту, етапи і строки. '.repeat(6) + 'КІНЕЦЬ ТЕКСТУ'
@@ -260,7 +260,7 @@ test('an inbox message unfolds in full, every waiting message with its time', as
   await ui.unmount()
 })
 
-test('accounts: the list, a QR code drawn in the pane, logout asks twice', async ($, on) => {
+test('accounts: the list, a QR code drawn in the pane, logout asks twice', { options: { language: 'uk' } }, async ($, on) => {
   const submitted: string[] = []
   const runs: string[][] = []
   engine(on, submitted)
@@ -318,7 +318,7 @@ test('accounts: the list, a QR code drawn in the pane, logout asks twice', async
   await ui.unmount()
 })
 
-test('first account: API keys, then a name, then the QR code', async ($, on) => {
+test('first account: API keys, then a name, then the QR code', { options: { language: 'uk' } }, async ($, on) => {
   const submitted: string[] = []
   const runs: { argv: string[]; stdin?: string }[] = []
   engine(on, submitted)
@@ -364,7 +364,7 @@ test('first account: API keys, then a name, then the QR code', async ($, on) => 
   await ui.unmount()
 })
 
-test('dashboard: overview, «я чекаю», a scheduled message asks before it is cancelled, a template draft, search, quick actions', async ($, on) => {
+test('dashboard: overview, «я чекаю», a scheduled message asks before it is cancelled, a template draft, search, quick actions', { options: { language: 'uk' } }, async ($, on) => {
   const submitted: string[] = []
   const runs: string[][] = []
   const now = Math.floor(Date.now() / 1000)
@@ -449,5 +449,147 @@ test('dashboard: overview, «я чекаю», a scheduled message asks before it
   await ui.press({ key: 'ch-read-personal:-100900' })
   expect(runs.some(r => r.includes('mark-read') && r.includes('-100900'))).toBe(true)
   expect(await ui.find({ type: 'Text', text: /^ 3 $/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('person card, a meeting to the calendar, and a draft that learns from the user\'s edit', { options: { language: 'uk' } }, async ($, on) => {
+  const submitted: string[] = []
+  const runs: string[][] = []
+  const asked: string[] = []
+  const now = Math.floor(Date.now() / 1000)
+  const follow = [{ ck: 'work:555', acc: 'work', id: 555, name: 'Андрій Лід', kind: 'dm', scope: 'studio', username: 'andrii', since: now - 3 * 86400,
+    last: { id: 12, ts: now - 3 * 86400, who: 'Я', text: 'Андрію, надсилаю КП, гляньте', media: '', out: true } }]
+  const tomorrow = new Date(Date.now() + 86400e3).toISOString().slice(0, 10)
+  const cand = [{ ck: 'work:777', acc: 'work', id: 777, name: 'Studio North', kind: 'dm', scope: 'studio', username: null, key: 'work:777:2077', last_id: 2080,
+    window: [{ id: 2077, ts: now - 600, when: 'Sat 05.12 13:00', who: 'Я', out: true, text: 'Тоді завтра о 14:00?', media: '' }, { id: 2080, ts: now - 300, when: 'Sat 05.12 13:05', who: 'Studio North', out: false, text: 'Добре, до зустрічі)', media: '' }] }]
+  const personData = { ck: 'work:555', acc: 'work', id: 555, name: 'Андрій Лід', username: 'andrii', scope: 'studio', dm: true, role: null, note: 'лід, меблі',
+    last: now - 3 * 86400, in30: 4, out30: 6, rt_me: 1200, rt_them: 7200, waiting: [], iwait: follow[0]!.last, mentions: [], groups: [{ ck: 'work:-1', name: 'Furniture UA', n: 3 }],
+    tasks: ['PROJ-311'], ticket_url: 'https://tickets.example.com/browse/{key}', recent: [follow[0]!.last], theirs: [], style: ['на ви, без смайлів'] }
+  on('command.register', () => ({ value: { command: 'tg-desk' } }))
+  on('tool.register', () => ({ value: { tool: 'mcp__tg-desk__show' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', ((_: any, e: any) => { asked.push(`TOAST ${e.text}`); return { value: undefined } }) as any)
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_: any, e: any) => { submitted.push(e.text); return { text: e.text } })
+  on('tool.call', () => ({ result: { stdout: 'sent id 1', stderr: '' } }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/mod' } }))
+  on('process.run', ((_: any, e: any) => {
+    runs.push(e.argv)
+    const a = e.argv.map(String)
+    const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '' } })
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'dash') return ok(JSON.stringify(dashOf('all', now, [], { follow })))
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'meetings') return ok(JSON.stringify(cand))
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'person') return ok(JSON.stringify(personData))
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'style' && a[4] === 'add') {
+      return ok(JSON.stringify({ key: 'work:555', name: 'Андрій Лід', edits: [{ ts: now, before: a[a.indexOf('--before') + 1], after: a[a.indexOf('--after') + 1] }], comments: [], notes: [], common: [], others: [] }))
+    }
+    return ok('[]')
+  }) as any)
+  on('model.complete', ((_: any, e: any) => {
+    asked.push(String(e.prompt))
+    const p = String(e.prompt)
+    const text = p.includes('домовились') ? JSON.stringify({ agreed: true, title: 'Дзвінок: Studio North, партнерство', start: `${tomorrow}T14:00`, minutes: 30, link: '', place: '', quote: 'Добре, до зустрічі)' })
+      : p.includes('БУЛО') ? JSON.stringify({ chat: ['на ви, звертатись на ім\'я'], common: [] })
+        : JSON.stringify({ items: ['КП надіслано, чекаємо відповідь'] })
+    return { value: { isAnswered: true, text, model: 'sonnet', usage: { inputTokens: 1, outputTokens: 1 } } }
+  }) as any)
+  await $.session.start({ cwd: '/root', surface: 'terminal', isInteractive: true })
+  await ($ as any).command.run({ command: 'tg-desk', args: '' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'dash-sync' })
+  await new Promise(r => (globalThis as any).setTimeout(r, 50))
+
+  // a meeting agreed in a chat: on the overview, «Додати в календар» hands it to Claude
+  expect(runs.some(r => r.includes('meetings'))).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /ДОМОВИЛИСЬ ПРО ЗУСТРІЧ/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Дзвінок: Studio North, партнерство/ })).toBeDefined()
+  await ui.press({ key: 'mt-work:777:2077-add' })
+  expect(submitted.at(-1)).toMatch(/Додай у мій календар.*Дзвінок: Studio North, партнерство.*14:00.*Studio North/s)
+  expect(await ui.find({ type: 'Text', text: /ДОМОВИЛИСЬ ПРО ЗУСТРІЧ/ })).toBeUndefined()
+
+  // a name opens the person card: what hangs, what they talked about, tasks, style notes
+  await ui.press({ key: 'hf-work:555-nm' })
+  await new Promise(r => (globalThis as any).setTimeout(r, 50))
+  expect(runs.some(r => r.includes('person') && r.includes('work:555'))).toBe(true)
+  for (const t of [/ЩО ВИСИТЬ/, /ти чекаєш відповіді/, /ПРО ЩО ГОВОРИЛИ/, /КП надіслано, чекаємо відповідь/, /ЗАДАЧІ/, /СТИЛЬ ДРАФТІВ/, /на ви, без смайлів/, /Furniture UA/]) {
+    expect(await ui.find({ type: 'Text', text: t })).toBeDefined()
+  }
+  await ui.input({ key: 'pv-write-work:555', text: 'чи глянули КП, без тиску', kind: 'submit' })
+  expect(submitted.at(-1)).toMatch(/драфт повідомлення в Telegram для Андрій Лід.*акаунт work, chat 555.*чи глянули КП, без тиску/s)
+  await ui.press({ key: 'pv-close' })
+  expect(await ui.find({ type: 'Text', text: /ЩО ВИСИТЬ/ })).toBeUndefined()
+
+  // the user edits a draft, it goes out: the change becomes a style note
+  await $.tool.call({ tool: 'mcp__tg-desk__show', chat: 'Андрій Лід', target: '555', account: 'work', messages: [{ text: 'Привіт! Глянув КП?' }] } as any)
+  const id = (((await ui.find({ type: 'Button', text: /Надіслати/ })) as any).key as string).slice(5)
+  await ui.press({ key: 'edit-' + id })
+  await ui.input({ key: 'edit-' + id + '-0', text: 'Андрію, добрий день! Чи вдалося глянути КП?', kind: 'submit' })
+  await ui.press({ key: 'send-' + id })
+  await $.tool.call({ tool: 'Bash', command: 'uv run python tg.py --acc work send 555 --text "x"' } as any)
+  await new Promise(r => (globalThis as any).setTimeout(r, 50))
+  const add = runs.find(r => r.includes('style') && r.includes('add'))
+  expect(add).toBeDefined()
+  expect(add).toContain('Привіт! Глянув КП?')
+  expect(add).toContain('Андрію, добрий день! Чи вдалося глянути КП?')
+  expect(asked.some(p => p.includes('БУЛО: Привіт! Глянув КП?'))).toBe(true)
+  expect(runs.some(r => r.includes('style') && r.includes('set') && r.join(' ').includes('звертатись на ім'))).toBe(true)
+  await ui.unmount()
+})
+
+test('English by default: the overview, a meeting, the person card, and the prompts the buttons send', async ($, on) => {
+  const submitted: string[] = []
+  const asked: string[] = []
+  const now = Math.floor(Date.now() / 1000)
+  const tomorrow = new Date(Date.now() + 86400e3).toISOString().slice(0, 10)
+  const waiting = [{ ck: 'work:42', acc: 'work', id: 42, name: 'Dana Client', kind: 'dm', scope: 'studio', username: 'dana', n: 1, since: now - 600,
+    last: { id: 9, ts: now - 600, who: 'Dana Client', text: 'Any news on the mockups?', media: 'фото' }, before: [] }]
+  const cand = [{ ck: 'work:42', acc: 'work', id: 42, name: 'Dana Client', kind: 'dm', scope: 'studio', username: 'dana', key: 'work:42:7', last_id: 9,
+    window: [{ id: 7, ts: now - 900, when: 'Sat 05.12 13:00', who: 'Я', out: true, text: 'Call tomorrow at 11:00?', media: '' }, { id: 8, ts: now - 800, when: 'Sat 05.12 13:02', who: 'Dana Client', out: false, text: 'Works for me', media: '' }] }]
+  const personData = { ck: 'work:42', acc: 'work', id: 42, name: 'Dana Client', username: 'dana', scope: 'studio', scopeTitle: 'Studio', dm: true, role: 'client', note: null,
+    last: now - 600, in30: 12, out30: 9, rt_me: 900, rt_them: 3600, waiting: [waiting[0]!.last], iwait: null, mentions: [], groups: [], tasks: ['PROJ-12'], recent: [waiting[0]!.last], theirs: [], style: [] }
+  on('command.register', () => ({ value: { command: 'tg-desk' } }))
+  on('tool.register', () => ({ value: { tool: 'mcp__tg-desk__show' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_: any, e: any) => { submitted.push(e.text); return { text: e.text } })
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/mod' } }))
+  on('process.run', ((_: any, e: any) => {
+    const a = e.argv.map(String)
+    const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '' } })
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'dash') return ok(JSON.stringify(dashOf('all', now, waiting, { stats: { sent: 3, answered: 1, rt_today: 600, rt_week: 600, waiting: 1 } })))
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'meetings') return ok(JSON.stringify(cand))
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'person') return ok(JSON.stringify(personData))
+    return ok('[]')
+  }) as any)
+  on('model.complete', ((_: any, e: any) => {
+    asked.push(String(e.prompt))
+    const p = String(e.prompt)
+    const text = p.includes('Did they agree') ? JSON.stringify({ agreed: true, title: 'Call: Dana Client, mockups', start: `${tomorrow}T11:00`, minutes: 30, link: '', place: '', quote: 'Works for me' })
+      : JSON.stringify({ items: ['Mockups are due, Dana asked for news'] })
+    return { value: { isAnswered: true, text, model: 'sonnet', usage: { inputTokens: 1, outputTokens: 1 } } }
+  }) as any)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await ($ as any).command.run({ command: 'tg-desk', args: '' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'dash-sync' })
+  await new Promise(r => (globalThis as any).setTimeout(r, 50))
+
+  for (const t of [/^Overview$/, /^Waiting$/, /MEETING AGREED/, /Call: Dana Client, mockups/, /WAITING FOR YOU/, /\[photo\] Any news on the mockups\?/, /Today answered in 1 chat, sent 3/]) {
+    expect([String(t), !!(await ui.find({ type: 'Text', text: t }))]).toEqual([String(t), true])
+  }
+  expect(asked.some(p => p.includes('Did they agree on a specific call'))).toBe(true)
+  await ui.press({ key: 'mt-work:42:7-add' })
+  expect(submitted.at(-1)).toMatch(/^Add to my calendar a meeting agreed in Telegram: «Call: Dana Client, mockups», (today|tomorrow) 11:00.*Kyiv time, 30 min.*Dana Client/s)
+
+  await ui.press({ key: 'hw-work:42-nm' })
+  await new Promise(r => (globalThis as any).setTimeout(r, 50))
+  for (const t of [/WHAT IS PENDING/, /waiting for you/, /WHAT YOU TALKED ABOUT/, /Mockups are due/, /DRAFT STYLE/, /you answer in ~15 min/]) {
+    expect([String(t), !!(await ui.find({ type: 'Text', text: t }))]).toEqual([String(t), true])
+  }
+  expect(await ui.find({ type: 'Text', text: /TICKETS/ })).toBeUndefined()       // no ticket_url in config.json: no links
+  expect(asked.some(p => p.includes('in English'))).toBe(true)
+  await ui.press({ key: 'pv-reply' })
+  expect(submitted.at(-1)).toMatch(/^Prepare a Telegram reply draft for Dana Client \(account work, chat 42.*I send only after my approval/s)
   await ui.unmount()
 })

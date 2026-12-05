@@ -24,6 +24,9 @@ matches a scope's keywords. The user decides once (`classify`), the chat then go
   candidates                   chats that look like work, waiting for the user's choice
   classify <acc:id> <scope>|personal|ignore
   forget <acc:id>              drop a chat's local copy (and mark it personal)
+  person <acc:id> [--json]     the pane's person card: what hangs, reply speed, shared groups, tickets, style notes
+  meetings [--json] [--cwd DIR | --scope S]   talk that looks like a call or meeting being set (the pane's model judges it)
+  style add|set|del|show [key]  draft style notes learned from the user's edits in the pane (tg.py read prints them)
 
 Storage: ~/.local/share/tg-work (0700), messages kept 30 days. Nothing leaves the machine.
 """
@@ -520,7 +523,7 @@ def cmd_search(a):
 
 
 # ---------- the pane's dashboard ----------
-MSG_KEYS = ('id', 'ts', 'who', 'text', 'media', 'reply_to', 'out')
+MSG_KEYS = ('id', 'ts', 'who', 'text', 'media', 'reply_to', 'out', 'from')
 
 
 def pick(r):
@@ -651,6 +654,163 @@ def cmd_forget(a):
     return 0
 
 
+# ---------- the pane's person card ----------
+def people_book():
+    return cf.people()
+
+
+def median(xs):
+    return int(sorted(xs)[len(xs) // 2]) if xs else None
+
+
+def cmd_person(a):
+    """Everything about one person from the local copy: who they are, what hangs, how fast each side answers, shared groups, tasks."""
+    chats = load('chats.json', {}); now = time.time(); since = now - 30 * 86400
+    acc, uid = a.who.split(':', 1) if ':' in a.who else (a.acc, a.who)
+    uid = int(uid); ck = f'{acc}:{uid}'; meta = chats.get(ck)
+    dm = [r for r in read_msgs(ck) if not r.get('bot')] if meta and meta.get('kind') == 'dm' else []
+    name = meta['name'] if meta else None; scope = meta.get('scope') if meta else None
+    groups, theirs, mentions = [], [], []
+    for gck, gm in chats.items():
+        if gm.get('acc') != acc or gm.get('kind') != 'group': continue
+        rows = read_msgs(gck); mine = {r['id'] for r in rows if r['out']}; n = 0
+        for r in rows:
+            if r.get('from') != uid or r['out']: continue
+            n += 1; name = name or r['who']
+            if r['ts'] > since: theirs.append({**pick(r), 'chat': gm['name'], 'ck': gck})
+            if r['ts'] > now - 7 * 86400 and for_me(gm, r, mine) and not any(x['out'] and x['ts'] > r['ts'] for x in rows):
+                mentions.append({'chat': gm['name'], 'ck': gck, 'msg': pick(r)})
+        if n:
+            groups.append({'ck': gck, 'name': gm['name'], 'n': n}); scope = scope or gm.get('scope')
+    if not name:
+        raise SystemExit('цієї людини немає в робочих чатах')
+    entry = next(({'key': k, **v} for k, v in people_book().items() if str(v.get('id')) == str(uid) and v.get('acc', acc) == acc), None)
+    mine_rt, their_rt = [], []; pin = pout = None
+    for r in dm:
+        if r['out']:
+            if pin is not None: mine_rt.append(r['ts'] - pin); pin = None
+            if pout is None and expects_answer([r]): pout = r['ts']
+        else:
+            if pout is not None: their_rt.append(r['ts'] - pout); pout = None
+            if pin is None and not courtesy(r): pin = r['ts']
+    tail_in, tail_out = [], []
+    for r in reversed(dm):
+        if r['out']: break
+        tail_in.append(r)
+    for r in reversed(dm):
+        if not r['out']: break
+        tail_out.append(r)
+    waiting_me = [pick(r) for r in reversed(tail_in) if not courtesy(r)]
+    i_wait = pick(tail_out[0]) if tail_out and expects_answer(tail_out) else None
+    keys = []
+    for r in sorted(dm + theirs, key=lambda r: -r['ts']):
+        for k in KEY_RX.findall(r.get('text') or ''):
+            k = f'{k[0].upper()}-{k[1]}'
+            if k not in keys: keys.append(k)
+    last = max([r['ts'] for r in dm] + [r['ts'] for r in theirs] or [0])
+    st = load('style.json', {})
+    out = {'ck': ck, 'acc': acc, 'id': uid, 'name': name, 'username': meta.get('username') if meta else None, 'scope': scope,
+           'dm': bool(dm), 'role': (entry or {}).get('role'), 'note': (entry or {}).get('note'), 'key': (entry or {}).get('key'),
+           'last': last, 'in30': sum(1 for r in dm if not r['out'] and r['ts'] > since) + len(theirs),
+           'out30': sum(1 for r in dm if r['out'] and r['ts'] > since),
+           'rt_me': median(mine_rt), 'rt_them': median(their_rt),
+           'waiting': waiting_me[-5:], 'iwait': i_wait, 'mentions': mentions[-5:],
+           'groups': sorted(groups, key=lambda g: -g['n'])[:6], 'tasks': keys[:8],
+           'recent': [pick(r) for r in dm[-40:]], 'theirs': theirs[-20:],
+           'style': (st.get(ck) or {}).get('notes') or [],
+           'ticket_url': cf.CONF.get('ticket_url') or '', 'scopeTitle': cf.scope_title(scope) if scope else ''}
+    if a.json:
+        print(json.dumps(out, ensure_ascii=False)); return 0
+    print(f"{name} ({ck}){' · ' + str(out['role']) if out['role'] else ''}{' · ' + out['note'] if out['note'] else ''}")
+    print(f"30 днів: від нього {out['in30']}, від тебе {out['out30']} · ти відповідаєш ~{ago(now - (out['rt_me'] or 0)) if out['rt_me'] else '?'}, він ~{ago(now - (out['rt_them'] or 0)) if out['rt_them'] else '?'}")
+    if out['groups']: print('Спільні групи: ' + ', '.join(f"{g['name']} ({g['n']})" for g in out['groups']))
+    if out['tasks']: print('Задачі: ' + ', '.join(out['tasks']))
+    return 0
+
+
+# ---------- the pane's meetings: talk that looks like an agreed call or meeting ----------
+MEET_RX = re.compile(r'дзвін|дзвон|созвон|зідзвон|созвон|зустріч|зустрін|встреч|мітинг|митинг|колл|\bcall\b|meet|zoom|\bзум|teams|демо\b|demo\b|онлайн|офлайн|кав[уиі]', re.I)
+WHEN_RX = re.compile(r'\b([01]?\d|2[0-3])[:.][0-5]\d\b|\b[оo]\s?([01]?\d|2[0-3])\b|\bat\s?\d{1,2}\b|\d{1,2}\s?(am|pm)\b|сьогодні|сегодня|завтра|післязавтра|понеділ|понедел|вівтор|вторник|серед|четвер|п.ятниц|пятниц|субот|неділ|воскрес|tomorrow|today|monday|tuesday|wednesday|thursday|friday|\b\d{1,2}[./]\d{1,2}\b', re.I)
+LINK_RX = re.compile(r'meet\.google\.com/|zoom\.us/j|teams\.microsoft\.com/l/meetup|teams\.live\.com|calendly\.com/', re.I)
+
+
+def cmd_meetings(a):
+    """Chats where the last days' talk looks like a call or meeting being set: the window around it for the pane's model to judge."""
+    scope = scope_from_cwd(a.cwd) if a.cwd else a.scope
+    chats = load('chats.json', {}); now = time.time(); since = now - a.days * 86400; out = []
+    for ck, meta in chats.items():
+        if not in_scope(meta, scope) or meta.get('kind') not in ('dm', 'group'): continue
+        rows = [r for r in read_msgs(ck) if r['ts'] > since and not r.get('bot')]
+        if not rows: continue
+        mine = {r['id'] for r in rows if r['out']}
+        hits = [i for i, r in enumerate(rows)
+                if (LINK_RX.search(r['text'] or '') or (MEET_RX.search(r['text'] or '') and WHEN_RX.search(r['text'] or '')))
+                and (meta['kind'] == 'dm' or r['out'] or for_me(meta, r, mine) or LINK_RX.search(r['text'] or ''))]
+        if not hits: continue
+        h = hits[-1]
+        lo = max(0, h - 8)
+        while lo > 0 and rows[h]['ts'] - rows[lo]['ts'] > 2 * 86400: lo += 1
+        win = rows[lo:]
+        if meta['kind'] == 'group':   # in a group only the user's part of the talk: their messages, the ones to them and the hit itself
+            win = [r for i, r in enumerate(rows[lo:], lo) if i == h or r['out'] or for_me(meta, r, mine) or r.get('reply_to') in mine]
+        win = win[-16:]
+        out.append({**card(ck, meta), 'key': f'{ck}:{rows[h]["id"]}', 'last_id': win[-1]['id'],
+                    'window': [{'id': r['id'], 'ts': r['ts'], 'when': dt.datetime.fromtimestamp(r['ts'], KYIV).strftime('%a %d.%m %H:%M'),
+                                'who': r['who'], 'out': r['out'], 'text': short(r['text'], 400), 'media': r.get('media', '')} for r in win]})
+    out.sort(key=lambda x: -x['window'][-1]['ts'])
+    if a.json:
+        print(json.dumps(out[:a.limit], ensure_ascii=False)); return 0
+    for m in out[:a.limit]:
+        print(f"{m['name']} ({m['key']}): " + ' | '.join(f"{w['who']}: {short(w['text'], 60)}" for w in m['window'][-3:]))
+    return 0
+
+
+# ---------- drafts that learn from the user's edits (the pane writes, tg.py read prints the notes) ----------
+def resolve_ck(acc, target):
+    t = str(target or '').strip()
+    if re.fullmatch(r'-?\d+', t): return f'{acc}:{int(t)}'
+    if re.fullmatch(r'[a-z0-9_-]+:-?\d+', t): return t
+    v = people_book().get(t)
+    if v and v.get('id'): return f"{v.get('acc', acc)}:{int(v['id'])}"
+    chats = load('chats.json', {}); u = t.lstrip('@').lower()
+    for ck, m in chats.items():
+        if m.get('acc') == acc and u and (m.get('username') or '').lower() == u: return ck
+    for ck, m in chats.items():
+        if m.get('acc') == acc and (m.get('name') or '').lower() == t.lower(): return ck
+    return f'{acc}:{t}'
+
+
+def cmd_style(a):
+    st = load('style.json', {})
+    if a.op == 'add':
+        ck = resolve_ck(a.acc, a.target)
+        e = st.setdefault(ck, {'name': a.name or ck, 'edits': [], 'comments': [], 'notes': []}); e['name'] = a.name or e['name']
+        if a.before is not None and a.after is not None and a.before.strip() != a.after.strip():
+            e['edits'] = (e.get('edits', []) + [{'ts': int(time.time()), 'before': a.before[:2000], 'after': a.after[:2000]}])[-20:]
+        if a.comment:
+            e['comments'] = (e.get('comments', []) + [{'ts': int(time.time()), 'text': a.comment[:500]}])[-20:]
+        save('style.json', st)
+        others = sorted(((k, x) for k, v in st.items() if k not in (ck, '*') for x in v.get('edits', [])), key=lambda kx: -kx[1]['ts'])[:10]
+        print(json.dumps({'key': ck, **e, 'common': (st.get('*') or {}).get('notes', []),
+                          'others': [{'chat': st[k].get('name', k), **x} for k, x in others]}, ensure_ascii=False)); return 0
+    if a.op == 'set':
+        ck = a.key if a.key == '*' else resolve_ck(a.acc, a.key)
+        if a.notes is not None: st.setdefault(ck, {'name': ck, 'edits': [], 'comments': [], 'notes': []})['notes'] = json.loads(a.notes)[:6]
+        if a.common is not None: st.setdefault('*', {'notes': []})['notes'] = json.loads(a.common)[:6]
+        for k in (ck, '*'):
+            if k in st: st[k]['at'] = int(time.time())
+        save('style.json', st); print('ok'); return 0
+    if a.op == 'del':
+        ck = a.key if a.key == '*' else resolve_ck(a.acc, a.key)
+        if ck in st: st[ck]['notes'] = [n for n in st[ck].get('notes', []) if n != a.note]
+        save('style.json', st); print('ok'); return 0
+    ck = '*' if (a.key or '*') == '*' else resolve_ck(a.acc, a.key)
+    e = st.get(ck) or {}
+    if a.json: print(json.dumps({'key': ck, **e, 'common': (st.get('*') or {}).get('notes', [])}, ensure_ascii=False)); return 0
+    print(f"{e.get('name', ck)}: " + ('; '.join(e.get('notes', [])) or 'нотаток нема') + f" · правок {len(e.get('edits', []))}")
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest='cmd', required=True)
@@ -668,10 +828,17 @@ def main():
     sp.add_parser('candidates')
     cl = sp.add_parser('classify'); cl.add_argument('chat'); cl.add_argument('to', choices=[*SCOPES, 'personal', 'ignore'])
     fg = sp.add_parser('forget'); fg.add_argument('chat')
+    pe = sp.add_parser('person'); pe.add_argument('who', help='acc:id or a user id'); pe.add_argument('--acc', default=next(iter(SESS))); pe.add_argument('--json', action='store_true')
+    mt = sp.add_parser('meetings'); mt.add_argument('--json', action='store_true'); mt.add_argument('--cwd'); mt.add_argument('--scope', default='all', choices=['all', *SCOPES])
+    mt.add_argument('--days', type=int, default=4); mt.add_argument('--limit', type=int, default=12)
+    sy = sp.add_parser('style'); sy.add_argument('op', choices=['add', 'set', 'del', 'show']); sy.add_argument('key', nargs='?')
+    sy.add_argument('--acc', default=next(iter(SESS))); sy.add_argument('--target'); sy.add_argument('--name'); sy.add_argument('--before'); sy.add_argument('--after')
+    sy.add_argument('--comment'); sy.add_argument('--notes'); sy.add_argument('--common'); sy.add_argument('--note'); sy.add_argument('--json', action='store_true')
     a = p.parse_args()
     os.umask(0o077)
     sys.exit({'sync': cmd_sync, 'digest': cmd_digest, 'mentions': cmd_mentions, 'chat': cmd_chat, 'search': cmd_search,
-              'candidates': cmd_candidates, 'task': cmd_task, 'waiting': cmd_waiting, 'dismiss': cmd_dismiss, 'dash': cmd_dash, 'classify': cmd_classify, 'forget': cmd_forget}[a.cmd](a))
+              'candidates': cmd_candidates, 'task': cmd_task, 'waiting': cmd_waiting, 'dismiss': cmd_dismiss, 'dash': cmd_dash, 'classify': cmd_classify, 'forget': cmd_forget,
+              'person': cmd_person, 'meetings': cmd_meetings, 'style': cmd_style}[a.cmd](a))
 
 
 if __name__ == '__main__':

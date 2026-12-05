@@ -14,7 +14,7 @@ Answer Telegram from Claude Code. Claude reads the chat and writes the reply, yo
 - **Your decision.** Send, edit by hand, regenerate with a note, or cancel. Hotkeys 1 to 4. Send now, tonight, or on the next working day at 10:00.
 - **Safety.** The pane never sends anything itself. Before sending, Claude re-reads the chat and stops if something new came in. Details: [docs/safety.md](docs/safety.md).
 
-The pane's interface and the skill's instructions are in Ukrainian. The demo video shows them translated.
+The pane speaks English by default; switch it to Ukrainian with the `language` option (`/plugin` → tg-desk → configure, or `pluginConfigs` in settings). The skill's own instructions for Claude are in Ukrainian.
 
 ## How it works
 
@@ -43,9 +43,17 @@ With no draft on screen, `/tg-desk` opens the dashboard. On top: your accounts (
 | Заплановано (Scheduled) | messages `tg.py` scheduled and has not sent yet | Send now, Cancel (both ask first) |
 | Чати (Chats) | every work chat, newest first, with its unread count | Draft, Template, Digest, Mark read, Mute, Archive, Open in Telegram, ☆ |
 | Пошук (Search) | search over the local copy of the work chats (30 days); nothing goes to Telegram | Reply, Digest, Open in Telegram |
-| Шаблони (Templates) | your saved replies; `{ім'я}` becomes the person's first name | a template opens as a normal draft: edit, pick a time, press Send |
+| Шаблони (Templates) | your saved replies; `{name}` (or `{ім'я}`) becomes the person's first name; the draft style Claude learned from your edits | a template opens as a normal draft: edit, pick a time, press Send |
 
 A chat marked ☆ important sends a desktop notification as soon as something new comes in. Important chats and templates are kept by Claude Code across sessions. Quick actions that change something in Telegram (mark read, mute, archive) only touch your own view of the chat; nothing is ever sent without a draft you approved.
+
+### Person card, agreed meetings, drafts that learn
+
+- **Person card.** Press a name anywhere in the dashboard: who they are (`role` and `note` from your contacts book), what is pending between you, a few lines on what you talked about lately (Claude summarises the local copy), shared groups, how fast each of you answers, and **Write**: say what about, Claude drafts it. Ticket keys become links when `ticket_url` is set in `config.json`.
+- **Agreed meetings.** When a chat settles a call or a meeting (a date, a time, and the other side agreed), the overview shows it under **Meeting agreed** with **Add to calendar**. The press asks Claude to add it with your own calendar connector, checking for overlaps first. **Not this** hides it.
+- **Drafts that learn.** What you change in a draft before **Send**, and what you ask for on **Regenerate**, becomes short style notes per chat and overall (`tgwork.py style`). `tg.py read` prints them for Claude, so the next draft is already written your way. You see and delete them in the person card and under Templates.
+
+These use Claude Code's own model calls (`$.model`), billed like the rest of your session; the meeting check runs only on new talk that mentions a call and a time.
 
 ## Install
 

@@ -37,6 +37,9 @@ Without `config.json` there are two accounts and one scope:
     (`tgwork.py task`, `mentions`) and keep a month of their history.
 - `ticket_prefixes`: for example `["PROJ"]` to recognise `PROJ-123`. Empty:
   any `UPPERCASE-123` key.
+- `ticket_url`: a link for a ticket key in the person card, for example
+  `"https://example.atlassian.net/browse/{key}"` (or a base the key is appended to).
+  Empty: the card shows no tickets.
 
 A scope cannot be named `all`, `personal` or `ignore`.
 

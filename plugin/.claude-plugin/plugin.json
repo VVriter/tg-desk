@@ -1,11 +1,23 @@
 {
   "name": "tg-desk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Answer Telegram from Claude Code: a pane shows each draft as Telegram will, you press Send; accounts connect by QR code",
   "types": "./types/index.d.ts",
   "author": {
     "name": "VVriter"
   },
   "repository": "https://github.com/VVriter/tg-desk",
-  "license": "MIT"
+  "license": "MIT",
+  "userConfig": {
+    "language": {
+      "type": "string",
+      "title": "Language",
+      "description": "Language of the pane and of what its buttons ask Claude: en (English) or uk (Ukrainian)",
+      "default": "en",
+      "options": [
+        "en",
+        "uk"
+      ]
+    }
+  }
 }

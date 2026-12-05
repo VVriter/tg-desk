@@ -55,6 +55,12 @@ exact xterm-256 colours (near-black chat, grey incoming, deep blue outgoing) so
 rounding cannot wash the text out; with `COLORTERM=truecolor` it is Telegram's
 own dark theme.
 
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `language` | `en` (default) or `uk`: the pane, its toasts and the prompts its buttons hand to Claude. Ukrainian is the source text; English comes from `hooks/i18n.ts`. |
+
 ## Environment
 
 | Variable | Meaning |

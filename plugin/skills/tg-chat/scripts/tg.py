@@ -694,6 +694,15 @@ async def run(a):
             except Exception:
                 pass
             print(f'-- мова співрозмовника: {lang_of(inc[-10:])}' + (' · сьогодні вже віталися, без «привіт»' if greeted else '') + seen)
+            try:   # what the user keeps changing in drafts for this chat (learned in the pane, tgwork.py style)
+                from telethon import utils
+                st = json.load(open(os.path.join(cf.WORK_DIR, 'style.json')))
+                own = (st.get(f'{a.acc}:{utils.get_peer_id(ent)}') or {}).get('notes') or []
+                common = (st.get('*') or {}).get('notes') or []
+                if own: print('-- the user\'s draft style for this chat (learned from their edits): ' + '; '.join(own))
+                if common: print('-- the user\'s draft style overall: ' + '; '.join(common))
+            except Exception:
+                pass
             return 0
         if a.cmd == 'delete':  # only OUR messages; prints what it deletes first
             ms = [m for m in await c.get_messages(ent, ids=a.ids) if m]

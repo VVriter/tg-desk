@@ -71,6 +71,8 @@ export type Draft = {
   local?: boolean
   /** The message a local draft answers (tg.py --reply-to). */
   replyToId?: number
+  /** The texts as Claude wrote them, kept at the user's first edit: what they changed teaches the next drafts. */
+  original?: string[]
 }
 
 /** A message as tgwork.py keeps it (the local copy of the work chats). */
@@ -143,7 +145,7 @@ export type Accounts = {
 }
 
 /** A message of the local copy, as the dashboard gets it (tgwork.py dash). */
-export type DashMsg = { id: number; ts: number; who: string; text: string; media: string; reply_to?: number | null; out?: boolean }
+export type DashMsg = { id: number; ts: number; who: string; text: string; media: string; reply_to?: number | null; out?: boolean; from?: number | null }
 
 /** A work chat as the dashboard names it. */
 export type DashChat = { ck: string; acc: string; id: number; name: string; kind: 'dm' | 'group' | 'channel'; scope: string; username?: string | null }
@@ -192,7 +194,70 @@ export type Dash = {
   query?: string
   searching?: boolean
   results?: (DashChat & { msg: DashMsg })[]
+  /** Calls and meetings agreed in the chats, judged by the model, not yet in the calendar. */
+  meetings?: Meeting[]
+  /** Style notes for every chat, learned from the user's edits (tgwork.py style). */
+  common?: string[]
 }
+
+/** A call or meeting both sides agreed on in a chat (tgwork.py meetings, judged by the model). */
+export type Meeting = DashChat & {
+  key: string
+  lastId: number
+  title: string
+  /** Kyiv local time, YYYY-MM-DDTHH:MM. */
+  start: string
+  minutes: number
+  link?: string
+  place?: string
+  /** The message that settled it. */
+  quote?: string
+}
+
+/** Everything about one person from the local copy (tgwork.py person). */
+export type PersonData = {
+  ck: string
+  acc: string
+  id: number
+  name: string
+  username?: string | null
+  scope?: string | null
+  dm: boolean
+  role?: string | null
+  note?: string | null
+  key?: string | null
+  last: number
+  in30: number
+  out30: number
+  /** Median seconds the user takes to answer them, and they the user (DM). */
+  rt_me: number | null
+  rt_them: number | null
+  waiting: DashMsg[]
+  iwait: DashMsg | null
+  mentions: { chat: string; ck: string; msg: DashMsg }[]
+  groups: { ck: string; name: string; n: number }[]
+  tasks: string[]
+  recent: DashMsg[]
+  theirs: (DashMsg & { chat: string; ck: string })[]
+  /** Draft style notes for this chat, learned from the user's edits. */
+  style: string[]
+  /** config.json "ticket_url": a ticket key becomes a link; empty hides the tickets. */
+  ticket_url?: string
+  scopeTitle?: string
+}
+
+/** The person card: opened from a name in the dashboard. */
+export type Person = {
+  open: boolean
+  state: 'loading' | 'ok' | 'error'
+  error?: string
+  name?: string
+  data?: PersonData
+  /** What they talked about lately, a few lines from the model. */
+  about?: string[]
+  aboutState?: 'loading' | 'ok' | 'error'
+}
+
 
 declare module 'claude-code' {
   interface PluginState {
@@ -206,6 +271,8 @@ declare module 'claude-code' {
       accounts: Shaped<Accounts>
       /** The dashboard: follow-ups, mentions, chats, scheduled, search, templates. */
       dash: Shaped<Dash>
+      /** The person card. */
+      person: Shaped<Person>
     }
   }
 }
