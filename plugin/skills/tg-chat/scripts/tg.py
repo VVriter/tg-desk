@@ -26,6 +26,10 @@ Staying on top
   followup <chat> --in 3d [--note "..."]   followups   remind if no answer; auto-cleared when they reply
   summary <chat> [--days 30] [--transcribe]   dump to a file for an «agreements / what's pending» summary
   react <chat> <msg_id> [emoji]          read --images saves photos;  read shows «наше останнє ПРОЧИТАНО / ще не прочитане»
+  scheduled [--json]                 scheduled messages sent through tg.py (the journal), still to go; no network
+  unschedule <chat> <id ...>         cancel scheduled messages   send-now <chat> <id ...>   send scheduled ones now
+Quick actions (the pane's buttons; nothing is sent to anyone)
+  mark-read <chat>   mute <chat> [--off]   archive <chat> [--off]
 Guards in send: client quiet hours (21–09 and weekends → 10:00, --now to override; contacts book "client": true, "tz"),
   an account that belongs to one scope refuses a text that names another scope (exit 7), a chat in a scope's folder
   gets a warning (the scopes' "keywords" in config.json; no keywords, no guard).
@@ -256,7 +260,7 @@ async def resolve(c, chat):
     except ValueError:
         if not isinstance(ref, int): raise
         async for d in c.iter_dialogs(limit=2000):  # entity not in the session cache yet → find it among dialogs
-            if d.id == ref: return d.entity
+            if d.id == ref or getattr(d.entity, 'id', None) == ref: return d.entity
         raise
 
 
@@ -424,6 +428,31 @@ async def account_off(a):
     return 0
 
 
+def scheduled(a):
+    """What tg.py scheduled and is still to go: the journal's sends with a future time, minus cancelled / sent-now."""
+    rows, gone = [], set()
+    if os.path.exists(JOURNAL):
+        for l in open(JOURNAL):
+            try: r = json.loads(l)
+            except Exception: continue
+            if r.get('op') in ('unschedule', 'send-now'):
+                gone.update((r.get('acc'), i) for i in r.get('ids', [])); continue
+            if r.get('schedule'): rows.append(r)
+    now = time.time(); out = []
+    for r in rows:
+        try: at = dt.datetime.fromisoformat(r['schedule']).timestamp()
+        except Exception: continue
+        ids = [i for i in r.get('ids', []) if (r.get('acc'), i) not in gone]
+        if at <= now or not ids: continue
+        out.append({'acc': r.get('acc'), 'chat': str(r.get('peer') or r.get('chat')), 'name': r.get('name') or '', 'ids': ids,
+                    'at': int(at), 'text': r.get('text', ''), 'files': r.get('files', [])})
+    out.sort(key=lambda x: x['at'])
+    if a.json: print(json.dumps(out, ensure_ascii=False)); return 0
+    for x in out: print(dt.datetime.fromtimestamp(x['at'], KYIV).strftime('%d.%m %H:%M'), x['acc'], x['chat'], x['name'], x['ids'], '|', x['text'][:100].replace('\n', ' / '))
+    if not out: print('нічого не заплановано')
+    return 0
+
+
 async def run(a):
     if a.cmd == 'login':
         return await login(a.acc, a.qr, a.json)
@@ -435,6 +464,8 @@ async def run(a):
         return setup(a)
     if a.cmd in ('logout', 'account-remove'):
         return await account_off(a)
+    if a.cmd == 'scheduled':
+        return scheduled(a)
     # `who` and people keys may switch the account
     if a.cmd not in ('who', 'find', 'search-chats', 'folder', 'sent', 'mkchannel', 'inbox', 'followups') and getattr(a, 'chat', None) in people():
         acc = people()[a.chat].get('acc')
@@ -557,6 +588,21 @@ async def run(a):
             print(f'{len(out)} повідомлень за {a.days} дн.' + (f' з «{a.grep}»' if rx else ''))
             for m in reversed(out[:60]): print(' ', line(m)[:400])
             return 0
+        if a.cmd in ('unschedule', 'send-now'):
+            from telethon import utils
+            req = functions.messages.DeleteScheduledMessagesRequest if a.cmd == 'unschedule' else functions.messages.SendScheduledMessagesRequest
+            await c(req(peer=ent, id=a.ids))
+            journal({'ts': time.time(), 'op': a.cmd, 'acc': a.acc, 'chat': ent.id, 'peer': utils.get_peer_id(ent), 'ids': a.ids})
+            print('cancelled' if a.cmd == 'unschedule' else 'sent now', a.ids); return 0
+        if a.cmd == 'mark-read':
+            await c.send_read_acknowledge(ent); print('read'); return 0
+        if a.cmd == 'mute':
+            until = 0 if a.off else 2 ** 31 - 1
+            await c(functions.account.UpdateNotifySettingsRequest(peer=types.InputNotifyPeer(await c.get_input_entity(ent)),
+                                                                  settings=types.InputPeerNotifySettings(mute_until=until)))
+            print('unmuted' if a.off else 'muted'); return 0
+        if a.cmd == 'archive':
+            await c.edit_folder(ent, 0 if a.off else 1); print('unarchived' if a.off else 'archived'); return 0
         if a.cmd == 'react':
             await c(functions.messages.SendReactionRequest(peer=ent, msg_id=a.msg_id, reaction=[types.ReactionEmoji(emoticon=a.emoji)]))
             print('reacted', a.emoji, a.msg_id); return 0
@@ -721,7 +767,8 @@ async def run(a):
             else:
                 ids = [(await c.send_message(ent, text, **kw)).id]
             name = getattr(ent, 'title', None) or ' '.join(filter(None, [getattr(ent, 'first_name', None), getattr(ent, 'last_name', None)]))
-            journal({'ts': time.time(), 'acc': a.acc, 'chat': ent.id, 'name': name, 'ids': ids, 'text': text,
+            from telethon import utils
+            journal({'ts': time.time(), 'acc': a.acc, 'chat': ent.id, 'peer': utils.get_peer_id(ent), 'name': name, 'ids': ids, 'text': text,
                      'files': [os.path.basename(f) for f in (a.file or [])], 'schedule': sched.isoformat() if sched else None,
                      'hash': hashlib.sha1(text.strip().encode()).hexdigest()})
             print(('scheduled ' + sched.strftime('%d.%m %H:%M') + ' ') if sched else '', 'sent', ids)
@@ -768,9 +815,15 @@ def main():
     ed = sp.add_parser('edit'); ed.add_argument('chat'); ed.add_argument('msg_id', type=int); ed.add_argument('--file'); ed.add_argument('--text')
     ed.add_argument('--client', action='store_true')
     dl = sp.add_parser('delete'); dl.add_argument('chat'); dl.add_argument('ids', type=int, nargs='+')
+    sq = sp.add_parser('scheduled'); sq.add_argument('--json', action='store_true')
+    for n in ('unschedule', 'send-now'):
+        x = sp.add_parser(n); x.add_argument('chat'); x.add_argument('ids', type=int, nargs='+')
+    sp.add_parser('mark-read').add_argument('chat')
+    for n in ('mute', 'archive'):
+        x = sp.add_parser(n); x.add_argument('chat'); x.add_argument('--off', action='store_true')
     a = p.parse_args()
     os.makedirs(os.path.dirname(LOCK), mode=0o700, exist_ok=True)
-    if a.cmd in ('login', 'account-add', 'setup'):                           # touch no live session: no need to hold the others up while a QR waits
+    if a.cmd in ('login', 'account-add', 'setup', 'scheduled'):                           # touch no live session: no need to hold the others up while a QR waits
         sys.exit(asyncio.run(run(a)))
     with open(LOCK, 'w') as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)

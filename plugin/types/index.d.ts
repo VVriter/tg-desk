@@ -67,6 +67,10 @@ export type Draft = {
   sendAt?: string
   createdAt: number
   doneAt?: number
+  /** Made in the pane from a template, not by Claude: the send prompt carries the chat, the account and the text. */
+  local?: boolean
+  /** The message a local draft answers (tg.py --reply-to). */
+  replyToId?: number
 }
 
 /** A message as tgwork.py keeps it (the local copy of the work chats). */
@@ -138,6 +142,58 @@ export type Accounts = {
   needApi?: boolean
 }
 
+/** A message of the local copy, as the dashboard gets it (tgwork.py dash). */
+export type DashMsg = { id: number; ts: number; who: string; text: string; media: string; reply_to?: number | null; out?: boolean }
+
+/** A work chat as the dashboard names it. */
+export type DashChat = { ck: string; acc: string; id: number; name: string; kind: 'dm' | 'group' | 'channel'; scope: string; username?: string | null }
+
+/** «Я чекаю»: the user wrote last in a DM, a day to three weeks ago. */
+export type FollowItem = DashChat & { last: DashMsg; since: number }
+
+/** An @mention of the user or a reply to them in a group, a week back. */
+export type MentionItem = DashChat & { msg: DashMsg; answered: boolean }
+
+/** A chat of the «Чати» tab: its last message and the unread count at the last sync. */
+export type ChatItem = DashChat & { unread: number; last: DashMsg; today: number }
+
+/** A message tg.py scheduled and that is still to go (tg.py scheduled --json). */
+export type Scheduled = { acc: string; chat: string; name: string; ids: number[]; at: number; text: string; files: string[] }
+
+export type DashStats = { sent: number; answered: number; rt_today: number | null; rt_week: number | null; waiting: number }
+
+/** A reply template, kept across sessions in $.store. */
+export type Template = { id: string; title: string; text: string }
+
+export type DashTab = 'home' | 'wait' | 'follow' | 'mentions' | 'scheduled' | 'chats' | 'search' | 'templates'
+
+/** The dashboard: what the pane shows when no draft waits for a decision. */
+export type Dash = {
+  tab: DashTab
+  state: 'loading' | 'ok' | 'error'
+  error?: string
+  follow: FollowItem[]
+  mentions: MentionItem[]
+  chats: ChatItem[]
+  scheduled: Scheduled[]
+  unread: Record<string, number>
+  stats?: DashStats
+  /** Rows unfolded in a list, by key. */
+  open?: Record<string, boolean>
+  /** A row whose template picker is open. */
+  pick?: string
+  /** `${action}:${key}` waiting for a second press. */
+  confirm?: string
+  /** A row's work in progress, by key. */
+  busy?: Record<string, string>
+  /** Chats marked important (★). */
+  vip?: string[]
+  templates?: Template[]
+  query?: string
+  searching?: boolean
+  results?: (DashChat & { msg: DashMsg })[]
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'tg-desk': {
@@ -148,6 +204,8 @@ declare module 'claude-code' {
       inbox: Shaped<Inbox>
       /** The accounts screen: the list, a login by QR in progress. */
       accounts: Shaped<Accounts>
+      /** The dashboard: follow-ups, mentions, chats, scheduled, search, templates. */
+      dash: Shaped<Dash>
     }
   }
 }

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { AccountRow, Accounts, ChatRow, Draft, DraftMessage, FileInfo, Inbox, InboxItem, Incoming, QrLogin } from '../types'
+import type { AccountRow, Accounts, ChatItem, ChatRow, Dash, DashChat, DashMsg, DashTab, Draft, DraftMessage, FileInfo, FollowItem, Inbox, InboxItem, Incoming, MentionItem, QrLogin, Scheduled, Template } from '../types'
 
 // A pane beside the chat that draws each Telegram draft the way the chat will
 // show it (Telegram's dark theme), with Send / Regenerate / Cancel.
@@ -32,6 +32,7 @@ const C = {
   mention: '#f5c86a',
   sent: '#4fae4e',
   warn: '#e5a64e',
+  line: '#22303f',
 }
 
 // A terminal that does not announce 24-bit colour (COLORTERM) gets every colour rounded to xterm's 256, and
@@ -50,6 +51,7 @@ const C256 = {
   mention: '#ffd75f',
   sent: '#5faf5f',
   warn: '#ffaf5f',
+  line: '#3a3a3a',
 }
 async function fitColours($: any): Promise<void> {
   try {
@@ -350,18 +352,26 @@ async function syncWork($: any): Promise<void> {
   syncing = false
 }
 
+/** The dashboard's data in one read of the local copy (tgwork.py dash), the scheduled queue, the account strip. */
 async function loadInbox($: any, again = false): Promise<void> {
+  await loadStore($)
   try {
     const { work } = await scripts($)
-    const r = await $.process.run(['python3', '-I', work, 'waiting', '--json', '--cwd', sessionCwd || '/'], { cwd: '/tmp', timeoutMs: 20000 })
+    const r = await $.process.run(['python3', '-I', work, 'dash', '--json', '--cwd', sessionCwd || '/'], { cwd: '/tmp', timeoutMs: 20000 })
     if (r.exitCode !== 0) throw new Error((r.stderr || r.stdout || `код ${r.exitCode}`).trim().split('\n').slice(-1)[0])
     const d = JSON.parse(r.stdout || '{}')
-    await update($, inbox, (x): Inbox => ({ ...x, state: 'ok', error: undefined, at: Date.now(), synced: d.synced, scope: d.scope, scopeTitle: d.scopeTitle, items: d.items ?? [] }))
+    await update($, inbox, (x): Inbox => ({ ...x, state: 'ok', error: undefined, at: Date.now(), synced: d.synced, scope: d.scope, scopeTitle: d.scopeTitle, items: d.waiting ?? [] }))
+    await update($, dash, (x): Dash => ({ ...x, state: 'ok', error: undefined, follow: d.follow ?? [], mentions: d.mentions ?? [], chats: d.chats ?? [], unread: d.unread ?? {}, stats: d.stats }))
+    void notifyVip($, d.waiting ?? [])
     // No timer keeps the copy fresh (or it is the first run): the pane syncs it itself, at most every 10 minutes.
     if (!again && Date.now() - Number(d.synced ?? 0) * 1000 > 12 * 60e3) void syncWork($)
   } catch (err) {
-    await update($, inbox, (x): Inbox => ({ ...x, state: 'error', error: String((err as Error)?.message ?? err).slice(0, 140), at: Date.now() }))
+    const error = String((err as Error)?.message ?? err).slice(0, 140)
+    await update($, inbox, (x): Inbox => ({ ...x, state: 'error', error, at: Date.now() }))
+    await update($, dash, (x): Dash => ({ ...x, state: 'error', error }))
   }
+  void loadScheduled($)
+  if (!(await read($, accounts)).list.length) void loadAccountsQuick($)
 }
 
 /** Hide a chat until something new comes in it, or until `until` (ms). */
@@ -477,7 +487,7 @@ async function offerFirstAccount($: any): Promise<void> {
     if (list.some(a => a.session)) return
     const needApi = !(await checkApi($))
     await update($, accounts, x => ({ ...x, open: true, welcome: true, needApi, state: 'ok' as const, list }))
-    await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
+    await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: 'transparent', columns: 56, placement: 'widget' })
     $.ui.toast('Telegram ще не підключено: відкрив майстер у панелі Telegram Desk')
   } catch { /* the pane still has ⚙ акаунти */ }
 }
@@ -534,6 +544,162 @@ async function startLogin($: any, acc: string): Promise<void> {
     else { $.ui.toast(`Telegram: ${acc} підключено`); void loadAccounts($); void loadInbox($) }
   })()
 }
+
+const workPath = () => (scriptsDir ? `${scriptsDir}/tgwork.py` : 'tgwork.py')
+
+// ---- Dashboard: the whole work Telegram at a glance, beside the chat (tgwork.py dash + tg.py scheduled) ----
+
+const dash = atom({ plugin: 'tg-desk', key: 'dash' } as const,
+  { tab: 'home', state: 'loading', follow: [], mentions: [], chats: [], scheduled: [], unread: {} } as Dash, { shape: 'dash-1' })
+
+// Kept across sessions: ★ chats, the last message of a ★ chat already announced, reply templates.
+let vipSeen: Record<string, number> = {}
+let storeLoaded = false
+async function loadStore($: any): Promise<void> {
+  if (storeLoaded) return
+  storeLoaded = true
+  try {
+    const vip = (await $.store.get('vip')) as string[] | undefined
+    const templates = (await $.store.get('templates')) as Template[] | undefined
+    vipSeen = ((await $.store.get('vip-seen')) as Record<string, number> | undefined) ?? {}
+    await update($, dash, x => ({ ...x, vip: vip ?? [], templates: templates ?? [] }))
+  } catch { storeLoaded = false }
+}
+
+/** tg.py with Telethon, one call, the last line of its error when it fails. */
+async function tgRun($: any, acc: string, args: string[], timeoutMs = 120000): Promise<string> {
+  const uv = await findUv($)
+  const { tg } = await scripts($)
+  const r = await $.process.run([uv, 'run', '-q', '--with', 'telethon>=1.40', 'python', '-I', tg, '--acc', acc, ...args], { cwd: '/tmp', timeoutMs })
+  if (r.exitCode !== 0) throw new Error(lastLine(r))
+  return String(r.stdout ?? '')
+}
+
+async function loadScheduled($: any): Promise<void> {
+  try {
+    const rows = JSON.parse(await tgRun($, 'personal', ['scheduled', '--json'], 60000) || '[]') as Scheduled[]
+    await update($, dash, x => ({ ...x, scheduled: rows }))
+  } catch { /* the queue keeps what it had */ }
+}
+
+/** The account strip needs only the list (no network): the full check runs when the accounts screen opens. */
+async function loadAccountsQuick($: any): Promise<void> {
+  try {
+    const r = await $.process.run(await tgArgv($, ['accounts', '--json']), { cwd: '/tmp', timeoutMs: 60000 })
+    if (r.exitCode !== 0) return
+    const list = JSON.parse(r.stdout || '[]') as AccountRow[]
+    await update($, accounts, x => (x.list.length ? x : { ...x, list }))
+  } catch { /* the strip waits for the accounts screen */ }
+}
+
+/** A ★ chat that has something new for the user: a system notification (a toast where none can be shown). */
+async function notifyVip($: any, items: InboxItem[]): Promise<void> {
+  const vip = new Set((await read($, dash)).vip ?? [])
+  let changed = false
+  for (const i of items) {
+    if (!vip.has(i.ck) || (vipSeen[i.ck] ?? 0) >= i.last.id) continue
+    vipSeen[i.ck] = i.last.id
+    changed = true
+    const text = `${i.kind === 'group' ? `${i.last.who}: ` : ''}${short(msgLine(i.last), 160)}`
+    try {
+      const sent = await $.ui.notify(text, { title: `★ ${i.name}`, key: `vip-${i.ck}` })
+      if (!sent?.isSent) $.ui.toast(`★ ${i.name}: ${short(msgLine(i.last), 80)}`)
+    } catch { $.ui.toast(`★ ${i.name}: ${short(msgLine(i.last), 80)}`) }
+  }
+  if (changed) { try { await $.store.set('vip-seen', vipSeen) } catch { /* announced again next session */ } }
+}
+
+async function toggleVip($: any, ck: string, lastId = 0): Promise<void> {
+  const cur = (await read($, dash)).vip ?? []
+  const add = !cur.includes(ck)
+  const next = add ? [...cur, ck] : cur.filter(x => x !== ck)
+  if (add && lastId) vipSeen[ck] = lastId                 // what is already there is not news
+  await update($, dash, x => ({ ...x, vip: next }))
+  try { await $.store.set('vip', next); await $.store.set('vip-seen', vipSeen) } catch { /* this session only */ }
+  $.ui.toast(add ? 'Важливий чат: сповіщу, щойно напишуть' : 'Більше не важливий')
+}
+
+async function saveTemplates($: any, list: Template[]): Promise<void> {
+  await update($, dash, x => ({ ...x, templates: list }))
+  try { await $.store.set('templates', list) } catch { /* this session only */ }
+}
+
+/** A draft made in the pane from a template: no Claude in between, the send prompt carries everything. */
+async function draftFromTemplate($: any, t: Template, c: DashChat, reply?: DashMsg): Promise<void> {
+  const first = c.kind === 'dm' ? (c.name.split(/\s+/)[0] ?? '') : ''
+  const text = t.text.replace(/\{ім['ʼ’]я\}/gi, first).trim()
+  const answer = reply && !reply.out ? reply : undefined
+  const d: Draft = {
+    id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    chat: c.name,
+    target: String(c.id),
+    account: c.acc,
+    messages: [{ text, replyTo: answer ? { author: answer.who, text: msgLine(answer) || 'Повідомлення' } : undefined }],
+    status: 'pending',
+    createdAt: Date.now(),
+    local: true,
+    replyToId: answer?.id,
+  }
+  await update($, drafts, list => [...list.filter(x => !(x.chat === d.chat && x.status !== 'sent')), d].slice(-12))
+  await update($, dash, x => ({ ...x, pick: undefined }))
+  $.clock.after(10, () => { void fetchHistory($, d.id) })
+}
+
+/** The Telegram app opens the chat: tg:// links handed to bin/open.sh (xdg-open, macOS open, Windows from WSL). */
+function tgUrl(c: DashChat, msgId?: number): string {
+  if (c.username) return `tg://resolve?domain=${c.username}${msgId && c.kind !== 'dm' ? `&post=${msgId}` : ''}`
+  const id = String(c.id)
+  if (id.startsWith('-100')) return `tg://privatepost?channel=${id.slice(4)}${msgId ? `&post=${msgId}` : ''}`
+  return c.kind === 'dm' ? `tg://user?id=${id}` : ''
+}
+async function openInTelegram($: any, c: DashChat, msgId?: number): Promise<void> {
+  const url = tgUrl(c, msgId)
+  if (!url) { $.ui.toast('Цей чат Telegram відкриває лише зі списку чатів'); return }
+  try {
+    try { if (!root) root = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT ?? '' } catch { /* no root */ }
+    const r = await $.process.run([`${root}/bin/open.sh`, url], { cwd: '/tmp', timeoutMs: 15000 })
+    $.ui.toast(r.exitCode === 0 ? `Відкриваю ${c.name} у Telegram` : `Telegram не відкрився: ${lastLine(r)}`)
+  } catch (err) { $.ui.toast(`Telegram не відкрився: ${String((err as Error)?.message ?? err).slice(0, 80)}`) }
+}
+
+/** Fetch new messages now (otherwise at most every 10 min), then redraw. */
+async function syncNow($: any): Promise<void> {
+  if (syncing) return
+  syncing = true; syncedAt = Date.now()
+  await update($, dash, x => ({ ...x, busy: { ...(x.busy ?? {}), sync: 'синхронізую…' } }))
+  try {
+    const uv = await findUv($)
+    const { work } = await scripts($)
+    const r = await $.process.run([uv, 'run', '-q', '--with', 'telethon>=1.40', 'python', '-I', work, 'sync'], { cwd: '/tmp', timeoutMs: 5 * 60e3 })
+    if (r.exitCode !== 0) $.ui.toast(`Синк не пройшов: ${lastLine(r)}`)
+  } catch (err) { $.ui.toast(`Синк не пройшов: ${String((err as Error)?.message ?? err).slice(0, 80)}`) }
+  syncing = false
+  await update($, dash, x => ({ ...x, busy: { ...(x.busy ?? {}), sync: '' } }))
+  await loadInbox($, true)
+}
+
+const dur = (s: number) => (s < 90 ? `${Math.max(1, Math.round(s / 60))} хв` : s < 5400 ? `${Math.round(s / 60)} хв` : s < 86400 * 2 ? `${Math.round(s / 3600)} год` : `${Math.round(s / 86400)} дн`)
+const plural = (n: number, one: string, few: string, many: string) => {
+  const t = n % 100, u = n % 10
+  return t >= 11 && t <= 14 ? many : u === 1 ? one : u >= 2 && u <= 4 ? few : many
+}
+
+/** «сьогодні 19:00», «завтра 10:00», «пн 07.12 10:00» (Kyiv). */
+function whenLabel(sec: number): string {
+  const ms = sec * 1000
+  try {
+    const day = (t: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit' }).format(t)
+    const wd = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Kyiv', weekday: 'short' }).format(ms)
+    const dm = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit' }).format(ms)
+    const at = hhmm(ms)
+    if (day(ms) === day(Date.now())) return `сьогодні ${at}`
+    if (day(ms) === day(Date.now() + 86400e3)) return `завтра ${at}`
+    return `${DAY_SHORT[['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(wd)] ?? ''} ${dm} ${at}`.trim()
+  } catch { return hhmm(ms) }
+}
+
+// What is typed in the dashboard's fields.
+const typed = { q: '', title: '', text: '' }
 
 const isActive = (d: Draft) => d.status === 'pending' || d.status === 'sending' || d.status === 'regenerating'
 
@@ -603,14 +769,14 @@ export const register: Register = on => {
 
   on('command.run', { command: 'tg-desk' }, async $ => {
     void loadInbox($)
-    await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
+    await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: 'transparent', columns: 56, placement: 'widget' })
     return { text: 'Панель Telegram Desk відкрита.' }
   })
 
   on('command.run', { command: 'tg-accounts' }, async $ => {
     await update($, accounts, x => ({ ...x, open: true }))
     void loadAccounts($)
-    await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
+    await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: 'transparent', columns: 56, placement: 'widget' })
     return { text: 'Акаунти Telegram відкриті в панелі Telegram Desk.' }
   })
 
@@ -640,7 +806,7 @@ export const register: Register = on => {
       return { ...x, busy: { ...x.busy, [hit.ck]: '' } }
     })
     if (draft.target) $.clock.after(10, () => { void fetchHistory($, draft.id) })
-    const opened = await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: C.chatBg, columns: 56, placement: 'widget' })
+    const opened = await $.ui.open({ id: PANE, title: 'Telegram Desk', backgroundColor: 'transparent', columns: 56, placement: 'widget' })
     return {
       result: opened.isPlaced
         ? `Draft for ${draft.chat} is shown in the TG draft pane. Wait for the user: a button press arrives as the user's prompt.${missing.length ? ` Missing files: ${missing.join(', ')}` : ''}`
@@ -666,6 +832,7 @@ export const register: Register = on => {
         (live.length === 1 ? live[0] : undefined)
       return hit ? list.map(d => (d.id === hit.id ? { ...d, status: 'sent' as const, doneAt: Date.now() } : d)) : list
     })
+    void loadScheduled($)
     const call = parseSend(cmd)
     const t = (call?.chat ?? '').replace(/^@/, '').toLowerCase()
     const answered = t ? (await read($, inbox)).items.find(i => String(i.id) === t || (i.username ?? '').toLowerCase() === t) : undefined
@@ -745,7 +912,7 @@ export const register: Register = on => {
           if (await accountCmd($, `додаю ${name}…`, ['account-add', name])) { await patchA({ adding: false }); void startLogin($, name) }
         }
         return (
-          <Box flexDirection="column" backgroundColor={C.chatBg}>
+          <Box flexDirection="column">
             {head(none ? 'Підключення Telegram' : 'Новий акаунт')}
             {wizard !== 'hello' ? steps : null}
             {av.error ? <Box paddingX={1} paddingTop={1}><Text color={C.warn}>{av.error}</Text></Box> : null}
@@ -864,7 +1031,7 @@ export const register: Register = on => {
 
       // ---- The list ----
       return (
-        <Box flexDirection="column" backgroundColor={C.chatBg}>
+        <Box flexDirection="column">
           {head('Акаунти Telegram')}
           {av.state === 'loading' && !av.list.length ? <Box paddingX={1}><Text color={C.sub}>↻ перевіряю сесії…</Text></Box> : null}
           {av.state === 'error' ? <Box paddingX={1}><Text color={C.warn}>акаунти не прочитались: {av.error ?? ''}</Text></Box> : null}
@@ -910,12 +1077,90 @@ export const register: Register = on => {
 
     if (active.length === 0) {
       const ib = await read($, inbox)
+      const ds = await read($, dash)
       const busy = ib.busy ?? {}
+      const dbusy = ds.busy ?? {}
+      const patch = (p: Partial<Dash>) => update($, dash, x => ({ ...x, ...p }))
+      const setDBusy = (k: string, v?: string) => update($, dash, x => ({ ...x, busy: { ...(x.busy ?? {}), [k]: v ?? '' } }))
       const setBusy = (ck: string, v?: string) => {
         if (v) busySince.set(ck, Date.now()); else busySince.delete(ck)
         return update($, inbox, x => ({ ...x, busy: { ...(x.busy ?? {}), [ck]: v ?? '' } }))
       }
       const stale = (ck: string) => Date.now() - (busySince.get(ck) ?? 0) > 5 * 60e3
+      const vip = new Set(ds.vip ?? [])
+      const templates = ds.templates ?? []
+      const accLabel = (acc: string) => (acc === 'personal' ? '' : ` · ${accountLabel(acc)}`)
+      const chatRef = (c: DashChat) => `акаунт ${c.acc}, chat ${c.id}${c.username ? `, @${c.username}` : ''}`
+      const ask = async (key: string, text: string) => {
+        await setDBusy(key, 'передав Claude…')
+        $.clock.after(4 * 60e3, () => { void setDBusy(key) })
+        await $.prompt.submit({ asUser: true, text })
+      }
+      /** A quick action through tg.py: nothing goes to anyone, the account's own state changes. */
+      const act = async (key: string, acc: string, what: string, args: string[], done: string, after?: () => Promise<unknown>) => {
+        await setDBusy(key, `${what}…`)
+        try {
+          await tgRun($, acc, args)
+          await setDBusy(key)
+          $.ui.toast(done)
+          if (after) await after()
+        } catch (err) {
+          await setDBusy(key, `не вдалося: ${String((err as Error)?.message ?? err).slice(0, 90)}`)
+          $.clock.after(9000, () => { void setDBusy(key) })
+        }
+      }
+      const hide = async (ck: string, kind: string, until = 0) => {
+        try { await $.process.run(['python3', '-I', workPath(), 'dismiss', ck, '--kind', kind, ...(until ? ['--until', String(Math.floor(until / 1000))] : [])], { cwd: '/tmp', timeoutMs: 20000 }) } catch { /* back on the next load */ }
+        await loadInbox($)
+      }
+      const digest = (c: DashChat) => ask(`dg-${c.ck}`,
+        `Зроби короткий дайджест чату «${c.name}» (${chatRef(c)}) з локальної копії: python3 ${workPath()} chat ${c.ck} --limit 150. `
+        + 'Про що говорили останні дні, що вирішили, що стосується мене, які питання до мене без відповіді. Нічого не надсилай. (дайджест із панелі Telegram Desk)')
+
+      // ---- pieces ----
+      const line = (w = cols - 2) => <Text color={C.line}>{'─'.repeat(Math.max(8, w))}</Text>
+      const heading = (key: string, title: string, n: number, tab: DashTab) => (
+        <Box key={key} flexDirection="row" justifyContent="space-between" paddingX={1} paddingTop={1}>
+          <Text bold color={C.sub}>{title}</Text>
+          {n > 3 ? <Button key={`${key}-all`} plain dimColor label={`усі ${n} →`} onPress={() => patch({ tab, confirm: undefined, pick: undefined })} /> : null}
+        </Box>
+      )
+      const titleRow = (name: string, right: string, star = false, sub = '') => (
+        <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+          <Box flexShrink={1}><Text bold color={C.accent} wrap="truncate">{star ? <Text color={C.mention}>★ </Text> : null}{name}{sub ? <Text color={C.sub}>{sub}</Text> : null}</Text></Box>
+          <Box flexShrink={0}><Text color={C.sub}>{right}</Text></Box>
+        </Box>
+      )
+      const outBub = (text: string, meta: string, key: string, lines = 4) => (
+        <Box key={key} flexDirection="column" alignSelf="flex-end" width={widthForInbox(text, cols)} backgroundColor={C.outBg} paddingX={1}>
+          <Text color={C.text} maxLines={lines}>{inline(Text, text, C.text)}</Text>
+          <Box justifyContent="flex-end"><Text color={C.outMeta}>{meta}</Text></Box>
+        </Box>
+      )
+      const inBub = (who: string, text: string, key: string, showWho = true) => (
+        <Box key={key} flexDirection="column" alignSelf="flex-start" width={widthForInbox(showWho && who.length > visibleLen(text) ? who : text, cols)} backgroundColor={C.inBg} paddingX={1}>
+          {showWho ? <Text bold color={C.accent} wrap="truncate">{who}</Text> : null}
+          <Text color={C.text} maxLines={5}>{inline(Text, text, C.text)}</Text>
+        </Box>
+      )
+      const working = (key: string) => (dbusy[key] ? <Text color={C.warn}>{dbusy[key]}</Text> : null)
+      const picker = (key: string, c: DashChat, reply?: DashMsg) => (ds.pick === key ? (
+        templates.length ? (
+          <Box flexDirection="column">
+            <Select key={`pick-${key}`} label="Шаблон:" options={templates.map(t => ({ value: t.id, label: t.title }))} autoFocus
+              onSelect={(v: string) => { const t = templates.find(x => x.id === v); return t ? draftFromTemplate($, t, c, reply) : undefined }} />
+            <Button key={`pick-no-${key}`} plain dimColor label="закрити" onPress={() => patch({ pick: undefined })} />
+          </Box>
+        ) : (
+          <Box flexDirection="row" columnGap={1}>
+            <Text color={C.sub}>Шаблонів ще немає.</Text>
+            <Button key={`pick-go-${key}`} plain label="Додати →" onPress={() => patch({ tab: 'templates', pick: undefined })} />
+          </Box>
+        )
+      ) : null)
+      const tplBtn = (key: string) => <Button key={`tpl-${key}`} plain label="Шаблон" onPress={() => patch({ pick: ds.pick === key ? undefined : key })} />
+
+      // ---- «Чекають на тебе»: one waiting chat, whole ----
       const target = (i: InboxItem) => String(i.id)
       const draftFor = async (i: InboxItem) => {
         await setBusy(i.ck, 'чекаю драфт від Claude…')
@@ -929,10 +1174,7 @@ export const register: Register = on => {
       const react = async (i: InboxItem) => {
         await setBusy(i.ck, 'ставлю 👍…')
         try {
-          const uv = await findUv($)
-          const { tg } = await scripts($)
-          const r = await $.process.run([uv, 'run', '-q', '--with', 'telethon>=1.40', 'python', '-I', tg, '--acc', i.acc, 'react', target(i), String(i.last.id), '👍'], { cwd: '/tmp', timeoutMs: 120000 })
-          if (r.exitCode !== 0) throw new Error((r.stderr || r.stdout || `код ${r.exitCode}`).trim().split('\n').slice(-1)[0])
+          await tgRun($, i.acc, ['react', target(i), String(i.last.id), '👍'])
           $.ui.toast(`👍 ${i.name}`)
           await setBusy(i.ck)
           await dismissChat($, i.ck)
@@ -940,11 +1182,334 @@ export const register: Register = on => {
           await setBusy(i.ck, `👍 не вдалося: ${String((err as Error)?.message ?? err).slice(0, 80)}`)
         }
       }
+      const waitCard = (i: InboxItem) => {
+        const full = msgLine(i.last)
+        const all = i.msgs?.length ? i.msgs : [...i.before, i.last]
+        const folds = full.length > 220 || all.length > 1 || full.includes('\n')
+        const open = !!ib.open?.[i.ck]
+        const toggle = () => update($, inbox, x => ({ ...x, open: { ...(x.open ?? {}), [i.ck]: !x.open?.[i.ck] } }))
+        const bubble = (m: { id: number; ts: number; who: string; text: string; media: string }, whole: boolean) => {
+          const body = whole ? `${m.media ? `[${m.media}] ` : ''}${m.text || ''}`.trim() : short(msgLine(m), 220)
+          return (
+            <Box key={`ibm-${i.ck}-${m.id}${whole ? '-f' : ''}`} flexDirection="column" alignSelf="flex-start" width={widthForInbox(visibleLen(body) >= m.who.length ? body : m.who, cols)} backgroundColor={C.inBg} paddingX={1} marginBottom={whole ? 1 : 0}>
+              {i.kind === 'group' || m.who !== i.name ? <Text bold color={C.accent} wrap="truncate">{m.who}</Text> : null}
+              <Text color={C.text}>{inline(Text, body, C.text)}</Text>
+              {whole ? <Box justifyContent="flex-end"><Text color={C.sub}>{hhmm(m.ts * 1000)}</Text></Box> : null}
+            </Box>
+          )
+        }
+        const c: DashChat = { ck: i.ck, acc: i.acc, id: i.id, name: i.name, kind: i.kind, scope: i.scope, username: i.username }
+        return (
+          <Box key={`ib-${i.ck}`} flexDirection="column" paddingX={1} paddingTop={1}>
+            {titleRow(i.name, `${ago(i.last.ts * 1000)}${accLabel(i.acc)}`, vip.has(i.ck), `${i.kind === 'group' ? ' · група' : ''}${i.n > 1 ? ` · ${i.n}` : ''}`)}
+            {open ? all.map(m => bubble(m, true)) : bubble(i.last, false)}
+            {busy[i.ck] && !stale(i.ck) ? <Text color={C.warn}>{busy[i.ck]}</Text> : (
+              <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+                <Button key={`ib-draft-${i.ck}`} label="Драфт відповіді" variant="primary" onPress={() => draftFor(i)} />
+                {tplBtn(`w-${i.ck}`)}
+                <Button key={`ib-like-${i.ck}`} plain label="👍" onPress={() => react(i)} />
+                {folds ? <Button key={`ib-open-${i.ck}`} plain label={open ? '▴ згорнути' : `▾ повністю${all.length > 1 ? ` (${all.length})` : ''}`} onPress={toggle} /> : null}
+                <Button key={`ib-skip-${i.ck}`} plain label="Не треба" onPress={() => dismissChat($, i.ck)} />
+                <Button key={`ib-later-${i.ck}`} plain label="Нагадай завтра" onPress={async () => { await dismissChat($, i.ck, nextWorkday10()); $.ui.toast(`${i.name}: нагадаю ${whenLabel(nextWorkday10() / 1000)}`) }} />
+                <Button key={`ib-vip-${i.ck}`} plain dimColor label={vip.has(i.ck) ? '★' : '☆'} onPress={() => toggleVip($, i.ck, i.last.id)} />
+              </Box>
+            )}
+            {picker(`w-${i.ck}`, c, i.last as DashMsg)}
+          </Box>
+        )
+      }
+
+      // ---- «Я чекаю»: the user wrote last and nobody answered ----
+      const followCard = (f: FollowItem) => {
+        const k = `f-${f.ck}`
+        return (
+          <Box key={`fw-${f.ck}`} flexDirection="column" paddingX={1} paddingTop={1}>
+            {titleRow(f.name, `${ago(f.since * 1000)} без відповіді${accLabel(f.acc)}`, vip.has(f.ck))}
+            {outBub(short(msgLine(f.last), 160), `${hhmm(f.since * 1000)} ✓`, `fwb-${f.ck}`, 2)}
+            {working(k) ?? (
+              <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+                <Button key={`fw-ping-${f.ck}`} label="Нагадати" variant="primary" onPress={() => ask(k,
+                  `Підготуй драфт нагадування в Telegram для ${f.name} (${chatRef(f)}). Я писав ${ago(f.since * 1000)} тому: «${short(msgLine(f.last), 400)}», відповіді немає. `
+                  + `Перечитай чат (tg.py --acc ${f.acc} read ${f.id}), напиши коротке ненав'язливе нагадування, покажи драфт у панелі Telegram Desk; надсилаю лише після мого погодження. (з «Я чекаю» у панелі)`)} />
+                {tplBtn(k)}
+                <Button key={`fw-later-${f.ck}`} plain label="Відкласти" onPress={async () => { await hide(f.ck, 'follow', nextWorkday10()); $.ui.toast(`${f.name}: покажу ${whenLabel(nextWorkday10() / 1000)}`) }} />
+                <Button key={`fw-drop-${f.ck}`} plain label="Не чекаю" onPress={() => hide(f.ck, 'follow')} />
+                <Button key={`fw-tg-${f.ck}`} plain dimColor label="↗ Telegram" onPress={() => openInTelegram($, f)} />
+              </Box>
+            )}
+            {picker(k, f)}
+          </Box>
+        )
+      }
+
+      // ---- «Згадки»: @ and replies to the user in groups ----
+      const mentionCard = (m: MentionItem) => {
+        const k = `m-${m.ck}-${m.msg.id}`
+        return (
+          <Box key={`mn-${m.ck}-${m.msg.id}`} flexDirection="column" paddingX={1} paddingTop={1}>
+            {titleRow(m.name, `${ago(m.msg.ts * 1000)}${accLabel(m.acc)}`, vip.has(m.ck))}
+            {inBub(m.msg.who, short(msgLine(m.msg), 300), `mnb-${k}`)}
+            {working(k) ?? (m.answered ? (
+              <Box flexDirection="row" columnGap={2}>
+                <Text color={C.sent}>✓ ти вже писав після цього</Text>
+                <Button key={`mn-hide-${k}`} plain dimColor label="сховати" onPress={() => hide(m.ck, `mention:${m.msg.id}`)} />
+              </Box>
+            ) : (
+              <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+                <Button key={`mn-reply-${k}`} label="Відповісти" variant="primary" onPress={() => ask(k,
+                  `Підготуй драфт відповіді в Telegram у групі ${m.name} (${chatRef(m)}), реплаєм на повідомлення ${m.msg.id} від ${m.msg.who}: «${short(msgLine(m.msg), 400)}». `
+                  + `Перечитай гілку (tg.py --acc ${m.acc} thread ${m.id} ${m.msg.id}), покажи драфт у панелі Telegram Desk; надсилаю лише після мого погодження. (зі «Згадок» у панелі)`)} />
+                {tplBtn(k)}
+                <Button key={`mn-dg-${k}`} plain label="Дайджест групи" onPress={() => digest(m)} />
+                <Button key={`mn-seen-${k}`} plain label="Прочитано" onPress={() => hide(m.ck, `mention:${m.msg.id}`)} />
+                <Button key={`mn-tg-${k}`} plain dimColor label="↗ Telegram" onPress={() => openInTelegram($, m, m.msg.id)} />
+              </Box>
+            ))}
+            {picker(k, m, m.msg)}
+          </Box>
+        )
+      }
+
+      // ---- «Заплановано»: what tg.py will send later ----
+      const schedCard = (s: Scheduled) => {
+        const k = `s-${s.acc}-${s.ids.join('-')}`
+        const c: DashChat = { ck: `${s.acc}:${s.chat}`, acc: s.acc, id: Number(s.chat), name: s.name || s.chat, kind: Number(s.chat) < 0 ? 'group' : 'dm', scope: '' }
+        const ask2 = ds.confirm === `cancel:${k}` ? 'cancel' : ds.confirm === `now:${k}` ? 'now' : ''
+        return (
+          <Box key={`sc-${k}`} flexDirection="column" paddingX={1} paddingTop={1}>
+            {titleRow(s.name || s.chat, `${whenLabel(s.at)}${accLabel(s.acc)}`)}
+            {outBub(short(`${s.files.length ? `[${s.files.join(', ')}] ` : ''}${s.text}`, 300), `◷ ${hhmm(s.at * 1000)}`, `scb-${k}`)}
+            {working(k) ?? (ask2 ? (
+              <Box flexDirection="column" width={Math.min(cols - 2, 52)} borderStyle="round" borderColor={C.warn} paddingX={1}>
+                <Text color={C.warn}>{ask2 === 'cancel' ? `Скасувати це повідомлення для ${c.name}? Воно не піде.` : `Надіслати ${c.name} просто зараз, не чекаючи ${whenLabel(s.at)}?`}</Text>
+                <Box flexDirection="row" columnGap={1}>
+                  <Button key={`sc-yes-${k}`} label={ask2 === 'cancel' ? 'Так, скасувати' : 'Так, надіслати'} variant="primary" onPress={async () => {
+                    await patch({ confirm: undefined })
+                    await act(k, s.acc, ask2 === 'cancel' ? 'скасовую' : 'надсилаю', [ask2 === 'cancel' ? 'unschedule' : 'send-now', s.chat, ...s.ids.map(String)],
+                      ask2 === 'cancel' ? `Скасовано: ${c.name}` : `Надіслано: ${c.name}`, () => loadScheduled($))
+                  }} />
+                  <Button key={`sc-no-${k}`} label="Ні" onPress={() => patch({ confirm: undefined })} />
+                </Box>
+              </Box>
+            ) : (
+              <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+                <Button key={`sc-now-${k}`} label="Надіслати зараз" onPress={() => patch({ confirm: `now:${k}` })} />
+                <Button key={`sc-cancel-${k}`} plain label="Скасувати" onPress={() => patch({ confirm: `cancel:${k}` })} />
+              </Box>
+            ))}
+          </Box>
+        )
+      }
+
+      // ---- «Чати»: every work chat, the newest first; a press unfolds its actions ----
+      const chatRow = (c: ChatItem) => {
+        const k = `c-${c.ck}`
+        const open = !!ds.open?.[k]
+        const who = c.last.out ? 'Ти: ' : c.kind === 'group' ? `${c.last.who}: ` : ''
+        const toggle = () => update($, dash, x => ({ ...x, open: { ...(x.open ?? {}), [k]: !x.open?.[k] } }))
+        const zero = () => update($, dash, x => ({ ...x, chats: x.chats.map(y => (y.ck === c.ck ? { ...y, unread: 0 } : y)) }))
+        return (
+          <Box key={`ch-${c.ck}`} flexDirection="column" paddingX={1} paddingTop={1}>
+            <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+              <Box flexShrink={1}>
+                <Button key={`ch-t-${c.ck}`} plain onPress={toggle}>
+                  {vip.has(c.ck) ? <Text color={C.mention}>★ </Text> : null}<Text bold color={C.accent}>{short(c.name, Math.max(12, cols - 22))}</Text>{c.kind === 'group' ? <Text color={C.sub}> · група</Text> : null}
+                </Button>
+              </Box>
+              <Box flexShrink={0} flexDirection="row" columnGap={1}>
+                <Text color={C.sub}>{ago(c.last.ts * 1000)}</Text>
+                {c.unread ? <Text bold color={C.chatBg} backgroundColor={c.kind === 'group' ? C.sub : C.accent}>{` ${c.unread > 999 ? '999+' : c.unread} `}</Text> : null}
+              </Box>
+            </Box>
+            <Text color={C.sub} wrap="truncate">{who}{short(msgLine(c.last), 200)}</Text>
+            {open ? (working(k) ?? (
+              <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+                {!c.last.out ? <Button key={`ch-draft-${c.ck}`} label="Драфт відповіді" variant="primary" onPress={() => ask(k,
+                  `Підготуй драфт відповіді в Telegram для ${c.name} (${chatRef(c)}). Перечитай чат (tg.py --acc ${c.acc} read ${c.id}), відповідай реплаями, покажи драфт у панелі Telegram Desk; надсилаю лише після мого погодження. (з «Чатів» у панелі)`)} /> : null}
+                {tplBtn(k)}
+                <Button key={`ch-dg-${c.ck}`} plain label="Дайджест" onPress={() => digest(c)} />
+                {c.unread ? <Button key={`ch-read-${c.ck}`} plain label="Прочитано" onPress={() => act(k, c.acc, 'позначаю', ['mark-read', String(c.id)], `${c.name}: прочитано`, zero)} /> : null}
+                <Button key={`ch-mute-${c.ck}`} plain label="Без звуку" onPress={() => act(k, c.acc, 'вимикаю звук', ['mute', String(c.id)], `${c.name}: без звуку`)} />
+                <Button key={`ch-arch-${c.ck}`} plain label="В архів" onPress={() => act(k, c.acc, 'архівую', ['archive', String(c.id)], `${c.name}: в архіві`)} />
+                <Button key={`ch-tg-${c.ck}`} plain dimColor label="↗ Telegram" onPress={() => openInTelegram($, c)} />
+                <Button key={`ch-vip-${c.ck}`} plain dimColor label={vip.has(c.ck) ? '★ важливий' : '☆ важливий'} onPress={() => toggleVip($, c.ck, c.last.id)} />
+              </Box>
+            )) : null}
+            {open ? picker(k, c, c.last) : null}
+          </Box>
+        )
+      }
+
+      // ---- «Пошук» over the local copy ----
+      const runSearch = async (q: string) => {
+        const query = q.trim()
+        if (!query) return
+        await patch({ query, searching: true, results: undefined })
+        try {
+          const r = await $.process.run(['python3', '-I', workPath(), 'search', query, '--literal', '--json', '--limit', '30', '--cwd', sessionCwd || '/'], { cwd: '/tmp', timeoutMs: 30000 })
+          await patch({ searching: false, results: r.exitCode === 0 ? JSON.parse(r.stdout || '[]') : [] })
+        } catch { await patch({ searching: false, results: [] }) }
+      }
+      const hitRow = (hit: DashChat & { msg: DashMsg }, n: number) => {
+        const k = `h-${hit.ck}-${hit.msg.id}`
+        const text = msgLine(hit.msg)
+        const q = (ds.query ?? '').toLowerCase()
+        const at = q ? text.toLowerCase().indexOf(q) : -1
+        const cut = at > 60 ? `…${text.slice(at - 40)}` : text
+        return (
+          <Box key={`hit-${n}-${hit.ck}-${hit.msg.id}`} flexDirection="column" paddingX={1} paddingTop={1}>
+            {titleRow(hit.name, `${ago(hit.msg.ts * 1000)}${accLabel(hit.acc)}`, vip.has(hit.ck))}
+            <Text color={C.text} maxLines={3}><Text color={hit.msg.out ? C.outMeta : C.accent}>{hit.msg.out ? 'Ти' : hit.msg.who}: </Text>{short(cut, 300)}</Text>
+            {working(k) ?? (
+              <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+                {!hit.msg.out ? <Button key={`hit-reply-${k}`} plain label="Відповісти" onPress={() => ask(k,
+                  `Підготуй драфт відповіді в Telegram для ${hit.name} (${chatRef(hit)}) на повідомлення ${hit.msg.id} від ${hit.msg.who}: «${short(text, 400)}». `
+                  + `Перечитай чат (tg.py --acc ${hit.acc} thread ${hit.id} ${hit.msg.id}), покажи драфт у панелі Telegram Desk; надсилаю лише після мого погодження. (з пошуку в панелі)`)} /> : null}
+                <Button key={`hit-dg-${k}`} plain label="Дайджест" onPress={() => digest(hit)} />
+                <Button key={`hit-tg-${k}`} plain dimColor label="↗ Telegram" onPress={() => openInTelegram($, hit, hit.msg.id)} />
+              </Box>
+            )}
+          </Box>
+        )
+      }
+
+      // ---- the frame ----
+      const scopeName = ib.scopeTitle || (ib.scope && ib.scope !== 'all' ? ib.scope : 'усі робочі')
+      const openMentions = ds.mentions.filter(m => !m.answered)
+      const waiting = [...ib.items].sort((a, b) => Number(vip.has(b.ck)) - Number(vip.has(a.ck)))
+      const st = ds.stats
+      const day: string[] = []
+      if (st?.answered) day.push(`відповів у ${st.answered} ${plural(st.answered, 'чаті', 'чатах', 'чатах')}`)
+      if (st?.sent) day.push(`надіслав ${st.sent}`)
+      if (st?.rt_today != null) day.push(`відповідь за ~${dur(st.rt_today)}`)
+      const dayLine = day.length ? `Сьогодні ${day.join(', ')}` : st?.rt_week != null ? `Сьогодні ще без відповідей · за тиждень відповідаєш за ~${dur(st.rt_week)}` : ''
+      const openAccounts = async (login?: string) => {
+        await update($, accounts, x => ({ ...x, open: true }))
+        if (login) void startLogin($, login); else void loadAccounts($)
+      }
       const lastDone = list.slice(-1)[0]
       const recent = lastDone && lastDone.doneAt && Date.now() - lastDone.doneAt < 15 * 60e3 ? lastDone : undefined
-      const scopeName = ib.scopeTitle || (ib.scope && ib.scope !== 'all' ? ib.scope : 'усі робочі')
+      const TABS: [DashTab, string, number][] = [
+        ['home', 'Огляд', 0], ['wait', 'Чекають', waiting.length], ['follow', 'Я чекаю', ds.follow.length], ['mentions', 'Згадки', openMentions.length],
+        ['scheduled', 'Заплановано', ds.scheduled.length], ['chats', 'Чати', 0], ['search', 'Пошук', 0], ['templates', 'Шаблони', 0],
+      ]
+      const empty = (text: string, sub = '') => (
+        <Box flexDirection="column" paddingX={1} paddingY={1}>
+          <Text color={C.sent}>{text}</Text>
+          {sub ? <Text color={C.sub}>{sub}</Text> : null}
+        </Box>
+      )
+      const compact = (key: string, name: string, right: string, text: string, star: boolean, primary: any) => (
+        <Box key={key} flexDirection="column" paddingX={1}>
+          {titleRow(name, right, star)}
+          <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+            <Box flexShrink={1}><Text color={C.text} wrap="truncate">{text}</Text></Box>
+            <Box flexShrink={0}>{primary}</Box>
+          </Box>
+        </Box>
+      )
+      const home = () => {
+        const parts: any[] = []
+        if (waiting.length) {
+          parts.push(heading('hd-w', 'ЧЕКАЮТЬ НА ТЕБЕ', waiting.length, 'wait'))
+          waiting.slice(0, 3).forEach(i => parts.push(compact(`hw-${i.ck}`, i.name, `${ago(i.last.ts * 1000)}${accLabel(i.acc)}`, `${i.kind === 'group' ? `${i.last.who}: ` : ''}${msgLine(i.last)}`, vip.has(i.ck),
+            busy[i.ck] && !stale(i.ck) ? <Text color={C.warn}>…</Text> : <Button key={`hw-d-${i.ck}`} plain label="Драфт" onPress={() => draftFor(i)} />)))
+        }
+        if (ds.follow.length) {
+          parts.push(heading('hd-f', 'Я ЧЕКАЮ ВІДПОВІДІ', ds.follow.length, 'follow'))
+          ds.follow.slice(0, 3).forEach(f => parts.push(compact(`hf-${f.ck}`, f.name, `${ago(f.since * 1000)} тиша`, `Ти: ${msgLine(f.last)}`, vip.has(f.ck),
+            <Button key={`hf-go-${f.ck}`} plain label="Нагадати" onPress={() => patch({ tab: 'follow' })} />)))
+        }
+        if (openMentions.length) {
+          parts.push(heading('hd-m', 'ЗГАДКИ', openMentions.length, 'mentions'))
+          openMentions.slice(0, 3).forEach(m => parts.push(compact(`hm-${m.ck}-${m.msg.id}`, m.name, ago(m.msg.ts * 1000), `${m.msg.who}: ${msgLine(m.msg)}`, vip.has(m.ck),
+            <Button key={`hm-go-${m.ck}-${m.msg.id}`} plain label="Відкрити" onPress={() => patch({ tab: 'mentions' })} />)))
+        }
+        if (ds.scheduled.length) {
+          parts.push(heading('hd-s', 'ЗАПЛАНОВАНО', ds.scheduled.length, 'scheduled'))
+          ds.scheduled.slice(0, 3).forEach(s => parts.push(compact(`hs-${s.acc}-${s.ids.join('-')}`, s.name || s.chat, whenLabel(s.at), s.text, false,
+            <Button key={`hs-go-${s.acc}-${s.ids.join('-')}`} plain dimColor label="→" onPress={() => patch({ tab: 'scheduled' })} />)))
+        }
+        if (!parts.length) return empty('Усе чисто ✓', 'Ніхто не чекає, ти нікого не чекаєш, згадок без відповіді немає.')
+        return <Box flexDirection="column">{parts}</Box>
+      }
+      const body = () => {
+        if (ds.tab === 'wait') return waiting.length ? <Box flexDirection="column">{waiting.map(waitCard)}</Box> : empty('Ніхто не чекає на відповідь ✓', 'Драфти з\'являться тут, коли попросиш Claude відповісти. Сюди потрапляють чати з папки Telegram «Робота» (назву й сфери задає config.json) і всі чати окремого робочого акаунта.')
+        if (ds.tab === 'follow') return ds.follow.length ? <Box flexDirection="column">{ds.follow.map(followCard)}</Box> : empty('Ти нікого не чекаєш ✓', 'Тут з\'являються особисті чати, де ти писав останнім і тобі не відповіли за добу.')
+        if (ds.tab === 'mentions') return ds.mentions.length ? <Box flexDirection="column">{[...openMentions, ...ds.mentions.filter(m => m.answered)].map(mentionCard)}</Box> : empty('Згадок за тиждень немає ✓')
+        if (ds.tab === 'scheduled') return ds.scheduled.length ? <Box flexDirection="column">{ds.scheduled.map(schedCard)}</Box> : empty('Нічого не заплановано', 'Коли Claude відкладає відправку (вибір «Коли» в драфті або тихі години клієнта), повідомлення стоїть тут до свого часу.')
+        if (ds.tab === 'chats') return (
+          <Box flexDirection="column">
+            <Box paddingX={1} paddingTop={1}><Text color={C.sub}>Робочі чати, нові вгорі. Натисни назву, щоб відкрити дії.</Text></Box>
+            {ds.chats.map(chatRow)}
+          </Box>
+        )
+        if (ds.tab === 'search') return (
+          <Box flexDirection="column">
+            <Box flexDirection="column" paddingX={1} paddingTop={1}>
+              <Input key="dash-q" label="Пошук" placeholder="слово, ім'я, номер задачі (Enter)" submitLabel="знайти" autoFocus value={ds.query ?? ''}
+                onInput={(v: string) => { typed.q = v }} onSubmit={(v: string) => runSearch(v || typed.q)} />
+              <Text color={C.sub}>{ds.searching ? '↻ шукаю…' : ds.results ? `${ds.results.length ? `Знайдено ${ds.results.length}${ds.results.length >= 30 ? '+' : ''}` : 'Нічого не знайшов'} у робочих чатах за 30 днів` : 'Шукає в локальній копії робочих чатів за 30 днів, в Telegram нічого не йде.'}</Text>
+            </Box>
+            {(ds.results ?? []).map(hitRow)}
+          </Box>
+        )
+        if (ds.tab === 'templates') return (
+          <Box flexDirection="column">
+            {templates.length ? null : <Box paddingX={1} paddingTop={1}><Text color={C.sub}>Шаблонів ще немає. Збережи відповідь, яку пишеш найчастіше, і вона буде під рукою в кожному чаті.</Text></Box>}
+            {templates.map(t => (
+              <Box key={`tp-${t.id}`} flexDirection="column" paddingX={1} paddingTop={1}>
+                <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+                  <Box flexShrink={1}><Text bold color={C.accent} wrap="truncate">{t.title}</Text></Box>
+                  {ds.confirm === `tpl:${t.id}`
+                    ? <Box flexDirection="row" columnGap={1}><Button key={`tp-yes-${t.id}`} plain label="так, видалити" onPress={() => saveTemplates($, templates.filter(x => x.id !== t.id)).then(() => patch({ confirm: undefined }))} /><Button key={`tp-no-${t.id}`} plain dimColor label="ні" onPress={() => patch({ confirm: undefined })} /></Box>
+                    : <Button key={`tp-del-${t.id}`} plain dimColor label="✕" onPress={() => patch({ confirm: `tpl:${t.id}` })} />}
+                </Box>
+                {outBub(t.text, 'шаблон', `tpb-${t.id}`)}
+              </Box>
+            ))}
+            <Box flexDirection="column" marginX={1} marginTop={1} width={Math.min(cols - 2, 56)} borderStyle="round" borderColor={C.line} paddingX={1}>
+              <Text bold color={C.text}>Новий шаблон</Text>
+              <Input key="tpl-title" label="назва" placeholder="напр. «Отримав, гляну»" onInput={(v: string) => { typed.title = v }} onSubmit={(v: string) => { typed.title = v }} />
+              <Input key="tpl-text" label="текст" rows={3} placeholder="{ім'я}, дякую! Гляну сьогодні й повернуся з відповіддю." submitLabel="зберегти"
+                onInput={(v: string) => { typed.text = v }}
+                onSubmit={async (v: string) => {
+                  typed.text = v
+                  const text = typed.text.trim(), title = typed.title.trim() || short(text, 28)
+                  if (!text) return
+                  await saveTemplates($, [...templates, { id: `t${Date.now().toString(36)}`, title, text }])
+                  typed.title = ''; typed.text = ''
+                  $.ui.toast(`Шаблон «${title}» збережено`)
+                }} />
+              <Text color={C.sub}>{'{ім\'я}'} стане іменем співрозмовника. Шаблон відкривається як звичайний драфт: правиш, вибираєш час, тиснеш «Надіслати».</Text>
+            </Box>
+          </Box>
+        )
+        return home()
+      }
+
       return (
-        <Box flexDirection="column" backgroundColor={C.chatBg}>
+        <Box flexDirection="column">
+          <Box flexDirection="row" justifyContent="space-between" paddingX={1}>
+            <Text bold color={C.text}>Telegram <Text color={C.sub}>· {scopeName}</Text></Text>
+            <Box flexDirection="row" columnGap={1}>
+              <Text color={dbusy.sync ? C.warn : C.sub}>{dbusy.sync || (ib.synced ? `синк ${hhmm(ib.synced * 1000)}` : '')}</Text>
+              <Button key="dash-sync" plain dimColor label="↻" onPress={() => syncNow($)} />
+            </Box>
+          </Box>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2} paddingX={1}>
+            {av.list.map(a => {
+              const live = a.session && a.authorized !== false
+              const n = ds.unread[a.name] ?? 0
+              return (
+                <Button key={`chip-${a.name}`} plain onPress={() => openAccounts(live ? undefined : a.name)}>
+                  <Text color={live ? C.sent : C.sub}>{live ? '●' : '○'}</Text><Text color={live ? C.text : C.sub}> {accountLabel(a.name)}</Text>{live && n ? <Text color={C.sub}> · {n} {plural(n, 'новий', 'нових', 'нових')}</Text> : null}{!live ? <Text color={C.accent}> · увійти</Text> : null}
+                </Button>
+              )
+            })}
+            <Button key="chip-add" plain dimColor label="+ додати" onPress={async () => { await update($, accounts, x => ({ ...x, open: true, adding: true, error: undefined })) }} />
+          </Box>
+          {dayLine ? <Box paddingX={1}><Text color={C.sub} wrap="truncate">{dayLine}</Text></Box> : null}
           {recent ? (
             <Box paddingX={1}>
               <Text color={recent.status === 'sent' ? C.sent : C.sub} wrap="truncate">
@@ -952,59 +1517,17 @@ export const register: Register = on => {
               </Text>
             </Box>
           ) : null}
-          <Box flexDirection="row" justifyContent="space-between" backgroundColor={C.headBg} paddingX={1}>
-            <Text bold color={C.text}>Чекають на тебе{ib.items.length ? ` · ${ib.items.length}` : ''}</Text>
-            <Box flexDirection="row" gap={1}>
-              <Text color={C.sub}>{scopeName}</Text>
-              <Button key="inbox-refresh" plain dimColor label="↻" onPress={() => loadInbox($)} />
-              <Button key="inbox-accounts" plain dimColor label="⚙ акаунти" onPress={async () => { await update($, accounts, x => ({ ...x, open: true })); void loadAccounts($) }} />
-            </Box>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2} paddingX={1} paddingTop={1}>
+            {TABS.map(([id, name, n]) => (
+              <Button key={`tab-${id}`} plain onPress={() => patch({ tab: id, confirm: undefined, pick: undefined })}>
+                {id === ds.tab ? <Text bold underline color={C.text}>{name}</Text> : <Text color={C.sub}>{name}</Text>}{n ? <Text color={id === ds.tab ? C.accent : C.sub}> {n}</Text> : null}
+              </Button>
+            ))}
           </Box>
-          {ib.state === 'error' ? <Box paddingX={1}><Text color={C.warn}>вхідні не прочитались: {ib.error ?? ''}</Text></Box> : null}
-          {ib.state === 'loading' && !ib.items.length ? <Box paddingX={1}><Text color={C.sub}>↻ читаю робочі чати…</Text></Box> : null}
-          {ib.state === 'ok' && !ib.items.length ? (
-            <Box flexDirection="column" paddingX={1} paddingY={1}>
-              <Text color={C.sent}>Ніхто не чекає на відповідь ✓</Text>
-              <Text color={C.sub}>Драфти з'являться тут, коли попросиш Claude відповісти.</Text>
-              <Text color={C.sub}>Сюди потрапляють чати з папки Telegram «Робота» (назву й сфери задає config.json) і всі чати окремого робочого акаунта.</Text>
-            </Box>
-          ) : null}
-          {ib.items.map(i => {
-            const full = msgLine(i.last)
-            const all = i.msgs?.length ? i.msgs : [...i.before, i.last]
-            const folds = full.length > 220 || all.length > 1 || full.includes('\n')
-            const open = !!ib.open?.[i.ck]
-            const toggle = () => update($, inbox, x => ({ ...x, open: { ...(x.open ?? {}), [i.ck]: !x.open?.[i.ck] } }))
-            const bubble = (m: { id: number; ts: number; who: string; text: string; media: string }, whole: boolean) => {
-              const body = whole ? `${m.media ? `[${m.media}] ` : ''}${m.text || ''}`.trim() : short(msgLine(m), 220)
-              return (
-                <Box key={`ibm-${i.ck}-${m.id}${whole ? '-f' : ''}`} flexDirection="column" alignSelf="flex-start" width={widthForInbox(body, cols)} backgroundColor={C.inBg} paddingX={1} marginBottom={whole ? 1 : 0}>
-                  {i.kind === 'group' || m.who !== i.name ? <Text bold color={C.accent} wrap="truncate">{m.who}</Text> : null}
-                  <Text color={C.text}>{inline(Text, body, C.text)}</Text>
-                  {whole ? <Box justifyContent="flex-end"><Text color={C.sub}>{hhmm(m.ts * 1000)}</Text></Box> : null}
-                </Box>
-              )
-            }
-            return (
-              <Box key={`ib-${i.ck}`} flexDirection="column" paddingX={1} paddingTop={1}>
-                <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
-                  <Box flexShrink={1}><Text bold color={C.accent} wrap="truncate">{i.name}{i.kind === 'group' ? ' 👥' : ''}{i.n > 1 ? ` · ${i.n}` : ''}</Text></Box>
-                  <Box flexShrink={0}><Text color={C.sub}>{ago(i.last.ts * 1000)}{i.acc !== 'personal' ? ` · ${accountLabel(i.acc)}` : ''}</Text></Box>
-                </Box>
-                {open ? all.map(m => bubble(m, true)) : bubble(i.last, false)}
-                {busy[i.ck] && !stale(i.ck) ? <Text color={C.warn}>{busy[i.ck]}</Text> : (
-                  <Box flexDirection="row" flexWrap="wrap" columnGap={1}>
-                    <Button key={`ib-draft-${i.ck}`} label="Драфт відповіді" variant="primary" onPress={() => draftFor(i)} />
-                    <Button key={`ib-like-${i.ck}`} label="👍" onPress={() => react(i)} />
-                    {folds ? <Button key={`ib-open-${i.ck}`} plain label={open ? '▴ згорнути' : `▾ повністю${all.length > 1 ? ` (${all.length})` : ''}`} onPress={toggle} /> : null}
-                    <Button key={`ib-skip-${i.ck}`} plain label="Не треба" onPress={() => dismissChat($, i.ck)} />
-                    <Button key={`ib-later-${i.ck}`} plain label="Нагадай завтра" onPress={async () => { await dismissChat($, i.ck, nextWorkday10()); $.ui.toast(`${i.name}: нагадаю ${hhmm(nextWorkday10())}`) }} />
-                  </Box>
-                )}
-              </Box>
-            )
-          })}
-          <Box paddingX={1} paddingTop={1}><Text color={C.sub}>{ib.synced ? `копія чатів на ${hhmm(ib.synced * 1000)}, оновлюється кожні 10 хв` : ''}</Text></Box>
+          <Box paddingX={1}>{line()}</Box>
+          {ib.state === 'error' ? <Box paddingX={1}><Text color={C.warn}>робочі чати не прочитались: {ib.error ?? ''}</Text></Box> : null}
+          {ib.state === 'loading' && !ib.items.length && ds.state === 'loading' ? <Box paddingX={1}><Text color={C.sub}>↻ читаю робочі чати…</Text></Box> : null}
+          {body()}
         </Box>
       )
     }
@@ -1020,6 +1543,15 @@ export const register: Register = on => {
       const body = d.edited
         ? `\nТекст змінено в панелі, надсилай рівно так:\n${d.messages.map((m, i) => `${d.messages.length > 1 ? `${i + 1}) ` : ''}${m.text}`).join('\n')}`
         : ''
+      if (d.local) {
+        const texts = d.messages.map((m, i) => `${d.messages.length > 1 ? `${i + 1}) ` : ''}${m.text}`).join('\n')
+        await $.prompt.submit({
+          asUser: true,
+          text: `Надсилай драфт для ${d.chat} (погоджено кнопкою в панелі Telegram Desk; це мій шаблон, ти його ще не бачив): акаунт ${d.account}, chat ${d.target}`
+            + `${d.replyToId ? `, реплаєм на повідомлення ${d.replyToId}` : ''}. Перечитай чат перед відправкою.${when}\nНадсилай рівно так:\n${texts}`,
+        })
+        return
+      }
       await $.prompt.submit({ text: `Надсилай драфт для ${d.chat} (погоджено кнопкою в панелі Telegram Desk).${when}${body}`, asUser: true })
     }
     const regen = async (d: Draft) => {
@@ -1216,7 +1748,7 @@ export const register: Register = on => {
     }
 
     return (
-      <Box flexDirection="column" backgroundColor={C.chatBg}>
+      <Box flexDirection="column">
         {shown.map((d, di) => (
           <Box key={d.id} flexDirection="column" marginBottom={di < shown.length - 1 ? 1 : 0}>
             <Box flexDirection="row" justifyContent="space-between" backgroundColor={C.headBg} paddingX={1}>

@@ -11,13 +11,16 @@ matches a scope's keywords. The user decides once (`classify`), the chat then go
   digest [--scope S] [--hook]  what's new since the last digest + who waits for an answer (S = a scope or all;
                                --hook: SessionStart hook, scope from the session's cwd)
   mentions [--since TS]        JSON: ticket keys named in the chats of scopes with "tickets": true
-  search REGEX [--scope S] [--days 30]   grep the local copy
+  search REGEX [--scope S] [--days 30] [--json] [--literal] [--limit N]   grep the local copy
   chat <acc:id|name> [--limit 40]        the local copy of one chat
   task KEY [--json] [--days 30] everything those chats said about a ticket: mentions with their replies and
                                the next messages around them, open questions to the user, people in the thread and
                                the team by role (contacts book "role") — so Claude can propose whom to write
   waiting [--json] [--cwd DIR | --scope S]   who waits for the user's answer (the TG pane's inbox), minus hidden
-  dismiss <acc:id> [--until TS]  hide a chat from «waiting» until a new message (or until TS: «remind tomorrow»)
+  dismiss <acc:id> [--until TS] [--kind wait|follow|mention:ID]   hide a chat from «waiting» (or «я чекаю», or one mention)
+                               until a new message (or until TS: «remind tomorrow»)
+  dash [--json] [--cwd DIR | --scope S]   the pane's dashboard: waiting, «я чекаю» (the user's message unanswered), mentions,
+                               chats, unread per account, today's stats — one read of the local copy
   candidates                   chats that look like work, waiting for the user's choice
   classify <acc:id> <scope>|personal|ignore
   forget <acc:id>              drop a chat's local copy (and mark it personal)
@@ -42,6 +45,15 @@ KYIV = dt.timezone(dt.timedelta(hours=2))
 KEY_RX = cf.ticket_rx()                                           # (prefix, number), "ticket_prefixes" in config.json
 COURTESY = re.compile(r'^\W*(дякую|дяки|дякс|спасибі|спасибо|спс|ок|окей|ok|okay|добре|супер|топ|ага|ясно|зрозумів|зрозуміла|прийняв|прийняла|thanks|thx|\+)?[\W\d_]*$', re.I)
 THANKS = re.compile(r'дяк|спасиб|thank|навзаєм|до зустрічі|гарного|хорошого', re.I)
+
+
+# A message that asks for something back: a question, a request, something sent to look at.
+ASKS = re.compile(r'\?|глянь|гляньте|глянеш|глянете|подивис|подивіть|скинь|скиньте|скинеш|надішли|надішліть|напиши|напишіть|відпиши|відпишіть|підтверд|дай(те)? знати|чекаю|зможеш|зможете|можеш|можете|як тобі|як вам|що скаж|що дума|let me know|could you|can you|please', re.I)
+
+
+def expects_answer(run):
+    """Our last word in a chat (its trailing run of our messages) asks for something, or hands over a file or a link."""
+    return any(ASKS.search(r.get('text') or '') or r.get('media') not in ('', 'стікер', None) or 'http' in (r.get('text') or '') for r in run)
 
 
 def courtesy(r):
@@ -316,7 +328,9 @@ def cmd_dismiss(a):
     rows = read_msgs(a.chat)
     if not rows: raise SystemExit('немає такого робочого чату')
     inbox = load('inbox.json', {})
-    inbox[a.chat] = {'id': rows[-1]['id'], 'until': a.until or 0, 'at': int(time.time())}
+    kind = a.kind or 'wait'
+    key = a.chat if kind == 'wait' else f'f:{a.chat}' if kind == 'follow' else f'm:{a.chat}:{kind.split(":", 1)[1]}'
+    inbox[key] = {'id': rows[-1]['id'], 'until': a.until or 0, 'at': int(time.time())}
     save('inbox.json', inbox)
     print(f"{a.chat}: {'нагадаю ' + hm(a.until) if a.until else 'сховав до нового повідомлення'}")
     return 0
@@ -489,12 +503,101 @@ def cmd_chat(a):
 
 
 def cmd_search(a):
-    rx = re.compile(a.regex, re.I); chats = load('chats.json', {}); since = time.time() - a.days * 86400
+    rx = re.compile(re.escape(a.regex) if a.literal else a.regex, re.I); chats = load('chats.json', {}); since = time.time() - a.days * 86400
+    scope = scope_from_cwd(a.cwd) if a.cwd else a.scope
+    hits = []
     for ck, meta in chats.items():
-        if not in_scope(meta, a.scope): continue
+        if not in_scope(meta, scope): continue
         for r in read_msgs(ck):
             if r['ts'] > since and rx.search(r['text'] or ''):
-                print(f"{meta['name']} · {r['id']} {line_of(r)}")
+                hits.append((ck, meta, r))
+    hits.sort(key=lambda x: -x[2]['ts'])
+    if a.json:
+        print(json.dumps([{**card(ck, meta), 'msg': pick(r)} for ck, meta, r in hits[:a.limit]], ensure_ascii=False)); return 0
+    for ck, meta, r in hits[:a.limit]:
+        print(f"{meta['name']} · {r['id']} {line_of(r)}")
+    return 0
+
+
+# ---------- the pane's dashboard ----------
+MSG_KEYS = ('id', 'ts', 'who', 'text', 'media', 'reply_to', 'out')
+
+
+def pick(r):
+    return {k: r.get(k) for k in MSG_KEYS}
+
+
+def card(ck, meta):
+    return {'ck': ck, 'acc': meta['acc'], 'id': meta['id'], 'name': meta['name'], 'kind': meta.get('kind'), 'scope': meta.get('scope'),
+            'username': meta.get('username')}
+
+
+def kyiv_midnight(now=None):
+    t = dt.datetime.fromtimestamp(now or time.time(), KYIV)
+    return t.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def for_me(meta, r, mine):
+    """An incoming message that asks the user: any in a DM; in a group only an @mention or a reply to their message."""
+    if r['out'] or r.get('bot'): return False
+    if meta.get('kind') == 'dm': return True
+    return meta.get('kind') == 'group' and (r.get('me') or (r.get('reply_to') in mine))
+
+
+def cmd_dash(a):
+    scope = scope_from_cwd(a.cwd) if a.cwd else a.scope
+    chats = load('chats.json', {}); inbox = load('inbox.json', {}); now = time.time(); today = kyiv_midnight(now)
+    follow, mentions, rows_all, unread = [], [], [], {}
+    sent_today = 0; answered = set(); rt_today = []; rt_week = []
+    for ck, meta in chats.items():
+        if not in_scope(meta, scope) or meta.get('kind') not in ('dm', 'group'): continue
+        rows = read_msgs(ck)
+        if int(meta.get('unread') or 0): unread[meta['acc']] = unread.get(meta['acc'], 0) + 1      # chats with unread, not messages: one busy group would be thousands
+        mine = {r['id'] for r in rows if r['out']}
+        # response times and today's answers
+        pending = None
+        for r in rows:
+            if r['out']:
+                if r['ts'] >= today: sent_today += 1
+                if pending is not None:
+                    d = r['ts'] - pending
+                    if r['ts'] >= today: rt_today.append(d); answered.add(ck)
+                    if r['ts'] >= now - 7 * 86400: rt_week.append(d)
+                    pending = None
+            elif pending is None and for_me(meta, r, mine) and not courtesy(r):
+                pending = r['ts']
+        # «я чекаю»: a DM where our message is the last word, asks for something (a question, a request, a file), from a day to three weeks ago
+        real = [r for r in rows if not r.get('bot')]
+        tail = []
+        for r in reversed(real):
+            if not r['out']: break
+            tail.append(r)
+        if meta.get('kind') == 'dm' and tail and not courtesy(real[-1]) and expects_answer(tail) and 20 * 3600 < now - real[-1]['ts'] < 21 * 86400:
+            h = inbox.get(f'f:{ck}')
+            if not (h and h.get('id', 0) >= real[-1]['id'] and (not h.get('until') or h['until'] > now)):
+                follow.append({**card(ck, meta), 'last': pick(real[-1]), 'since': real[-1]['ts']})
+        # mentions and replies to the user in groups, a week back
+        if meta.get('kind') == 'group':
+            for r in rows:
+                if r['ts'] < now - 7 * 86400 or not for_me(meta, r, mine): continue
+                if f'm:{ck}:{r["id"]}' in inbox: continue
+                done = any(x['out'] and x['ts'] > r['ts'] for x in rows)
+                mentions.append({**card(ck, meta), 'msg': pick(r), 'answered': done})
+        last = real[-1] if real else (rows[-1] if rows else None)
+        if last:
+            rows_all.append({**card(ck, meta), 'unread': int(meta.get('unread') or 0), 'last': pick(last),
+                             'today': sum(1 for r in rows if r['ts'] >= today and not r['out'])})
+    med = lambda xs: int(sorted(xs)[len(xs) // 2]) if xs else None
+    waiting_now = waiting_items(scope)
+    st = load('state.json', {})
+    out = {'scope': scope, 'synced': st.get('last_sync', 0), 'waiting': waiting_now[:20],
+           'follow': sorted(follow, key=lambda x: x['since'])[:20],
+           'mentions': sorted(mentions, key=lambda x: -x['msg']['ts'])[:30],
+           'chats': sorted(rows_all, key=lambda x: -x['last']['ts'])[:40], 'unread': unread,
+           'stats': {'sent': sent_today, 'answered': len(answered), 'rt_today': med(rt_today), 'rt_week': med(rt_week), 'waiting': len(waiting_now)}}
+    if a.json: print(json.dumps(out, ensure_ascii=False)); return 0
+    s = out['stats']
+    print(f"чекають {s['waiting']} · я чекаю {len(follow)} · згадки {sum(1 for m in mentions if not m['answered'])} · сьогодні відповів у {s['answered']} чатах, надіслав {s['sent']}")
     return 0
 
 
@@ -557,16 +660,18 @@ def main():
     m = sp.add_parser('mentions'); m.add_argument('--since', type=int, default=0)
     c = sp.add_parser('chat'); c.add_argument('chat'); c.add_argument('--limit', type=int, default=40); c.add_argument('--short', action='store_true')
     se = sp.add_parser('search'); se.add_argument('regex'); se.add_argument('--scope', default='all'); se.add_argument('--days', type=int, default=30)
+    se.add_argument('--json', action='store_true'); se.add_argument('--literal', action='store_true'); se.add_argument('--limit', type=int, default=40); se.add_argument('--cwd')
     tk = sp.add_parser('task'); tk.add_argument('key'); tk.add_argument('--json', action='store_true'); tk.add_argument('--days', type=int, default=30)
     wt = sp.add_parser('waiting'); wt.add_argument('--json', action='store_true'); wt.add_argument('--cwd'); wt.add_argument('--scope', default='all', choices=['all', *SCOPES])
-    ds = sp.add_parser('dismiss'); ds.add_argument('chat'); ds.add_argument('--until', type=int, default=0)
+    ds = sp.add_parser('dismiss'); ds.add_argument('chat'); ds.add_argument('--until', type=int, default=0); ds.add_argument('--kind')
+    da = sp.add_parser('dash'); da.add_argument('--json', action='store_true'); da.add_argument('--cwd'); da.add_argument('--scope', default='all', choices=['all', *SCOPES])
     sp.add_parser('candidates')
     cl = sp.add_parser('classify'); cl.add_argument('chat'); cl.add_argument('to', choices=[*SCOPES, 'personal', 'ignore'])
     fg = sp.add_parser('forget'); fg.add_argument('chat')
     a = p.parse_args()
     os.umask(0o077)
     sys.exit({'sync': cmd_sync, 'digest': cmd_digest, 'mentions': cmd_mentions, 'chat': cmd_chat, 'search': cmd_search,
-              'candidates': cmd_candidates, 'task': cmd_task, 'waiting': cmd_waiting, 'dismiss': cmd_dismiss, 'classify': cmd_classify, 'forget': cmd_forget}[a.cmd](a))
+              'candidates': cmd_candidates, 'task': cmd_task, 'waiting': cmd_waiting, 'dismiss': cmd_dismiss, 'dash': cmd_dash, 'classify': cmd_classify, 'forget': cmd_forget}[a.cmd](a))
 
 
 if __name__ == '__main__':

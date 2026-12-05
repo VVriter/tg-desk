@@ -16,6 +16,11 @@ const DRAFT = {
   messages: [{ text: 'Так, підняв на [vault.example.com](https://vault.example.com), інвайт кину', replyTo: { author: 'Марко', text: 'Глянеш доступи?' } }],
 }
 
+/** What `tgwork.py dash --json` prints, around the waiting chats of a test. */
+function dashOf(scope: string, now: number, waiting: any[], more: any = {}) {
+  return { scope, synced: now, waiting, follow: [], mentions: [], chats: [], unread: {}, stats: { sent: 0, answered: 0, rt_today: null, rt_week: null, waiting: waiting.length }, ...more }
+}
+
 function engine(on: any, submitted: string[]) {
   on('command.register', () => ({ value: { command: 'tg-desk' } }))
   on('tool.register', () => ({ value: { tool: 'mcp__tg-desk__show' } }))
@@ -182,16 +187,18 @@ test('with no draft the pane is the inbox: draft, 👍, hide, remind tomorrow', 
     runs.push(e.argv)
     const a = e.argv.map(String)
     if (a[0].endsWith('uv') && a[1] === '--version') return { value: { exitCode: 0, stdout: 'uv 0.9', stderr: '' } }
-    if (a[2]?.endsWith('tgwork.py') && a[3] === 'waiting') return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ scope: 'job', scopeTitle: 'Робота', synced: now, items }) } }
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'dash') return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ ...dashOf('job', now, items), scopeTitle: 'Робота' }) } }
     if (a[2]?.endsWith('tgwork.py') && a[3] === 'dismiss') { items = items.filter(i => i.ck !== a[4]); return { value: { exitCode: 0, stdout: 'ok', stderr: '' } } }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   }) as any)
   await $.session.start({ cwd: '/home/user/code/acme/app', surface: 'terminal', isInteractive: true })
   await ($ as any).command.run({ command: 'tg-desk', args: '' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'inbox-refresh' })
-  expect(await ui.find({ type: 'Text', text: /Чекають на тебе · 3/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^Робота$/ })).toBeDefined()
+  await ui.press({ key: 'dash-sync' })
+  expect(await ui.find({ type: 'Text', text: /ЧЕКАЮТЬ НА ТЕБЕ/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Робота/ })).toBeDefined()
+  await ui.press({ key: 'tab-wait' })
+  expect(await ui.find({ type: 'Button', text: /Чекають 3/ })).toBeDefined()
   expect(runs.some(r => r.includes('--cwd') && r.includes('/home/user/code/acme/app'))).toBe(true)
 
   await ui.press({ key: 'ib-draft-personal:1000001' })
@@ -206,7 +213,7 @@ test('with no draft the pane is the inbox: draft, 👍, hide, remind tomorrow', 
   const later = runs.find(r => r.includes('dismiss') && r.includes('personal:-100777'))
   expect(later).toContain('--until')
   expect(Number(later?.[later.indexOf('--until') + 1])).toBeGreaterThan(now + 3600)
-  expect(await ui.find({ type: 'Text', text: /Чекають на тебе · 1/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', text: /Чекають 1/ })).toBeDefined()
 
   // a draft takes the pane; once sent to that chat, the chat leaves the inbox
   await $.tool.call({ ...DRAFT, chat: 'Олена Коваль', target: '1000001', account: 'personal' } as any)
@@ -231,12 +238,13 @@ test('an inbox message unfolds in full, every waiting message with its time', as
   engine(on, submitted)
   on('process.run', ((_: any, e: any) => {
     const a = e.argv.map(String)
-    if (a[2]?.endsWith('tgwork.py') && a[3] === 'waiting') return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ scope: 'all', scopeTitle: 'Робота + Студія', synced: now, items }) } }
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'dash') return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ ...dashOf('all', now, items), scopeTitle: 'Робота + Студія' }) } }
     return { value: { exitCode: 0, stdout: '', stderr: '' } }
   }) as any)
   await $.session.start({ cwd: '/home/user', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'inbox-refresh' })
+  await ui.press({ key: 'dash-sync' })
+  await ui.press({ key: 'tab-wait' })
   expect(await ui.find({ type: 'Text', text: /КІНЕЦЬ ТЕКСТУ/ })).toBeUndefined()
   await ui.press({ key: 'ib-open-work:1000003' })
   expect(await ui.find({ type: 'Text', text: /КІНЕЦЬ ТЕКСТУ/ })).toBeDefined()
@@ -247,7 +255,7 @@ test('an inbox message unfolds in full, every waiting message with its time', as
   expect(await ui.find({ type: 'Text', text: /чекаю драфт/ })).toBeDefined()
   await $.tool.call({ ...DRAFT, chat: 'Оксана Мельник, Example Studio', target: '1000003', account: 'work' } as any)
   await $.tool.call({ tool: 'Bash', command: 'uv run python tg.py --acc work send 999 --text "x"' } as any)
-  await ui.press({ key: 'inbox-refresh' })
+  await ui.press({ key: 'dash-sync' })
   expect(await ui.find({ type: 'Text', text: /чекаю драфт/ })).toBeUndefined()
   await ui.unmount()
 })
@@ -353,5 +361,93 @@ test('first account: API keys, then a name, then the QR code', async ($, on) => 
   const pick = await ui.find({ type: 'Button', text: /personal/ })
   await ui.press({ key: (pick as any).key })
   expect(await ui.find({ type: 'Text', text: /Вхід · personal/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('dashboard: overview, «я чекаю», a scheduled message asks before it is cancelled, a template draft, search, quick actions', async ($, on) => {
+  const submitted: string[] = []
+  const runs: string[][] = []
+  const now = Math.floor(Date.now() / 1000)
+  const waiting = [{
+    ck: 'personal:61204310', acc: 'personal', id: 61204310, name: 'Олена Коваль', kind: 'dm', scope: 'job', username: null, n: 1, since: now - 600,
+    last: { id: 77, ts: now - 600, who: 'Олена Коваль', text: 'Глянеш форми?', media: '' }, before: [],
+  }]
+  const follow = [{ ck: 'work:555', acc: 'work', id: 555, name: 'Андрій Клієнт', kind: 'dm', scope: 'studio', username: 'andrii', since: now - 3 * 86400,
+    last: { id: 12, ts: now - 3 * 86400, who: 'Я', text: 'Андрію, надсилаю КП, гляньте', media: '', out: true } }]
+  const mentions = [{ ck: 'personal:-100900', acc: 'personal', id: -100900, name: 'Dev Team', kind: 'group', scope: 'job', username: null,
+    msg: { id: 31, ts: now - 1200, who: 'Марко', text: '@me глянь реліз', media: '' }, answered: false }]
+  const chats = [{ ck: 'personal:-100900', acc: 'personal', id: -100900, name: 'Dev Team', kind: 'group', scope: 'job', username: null, unread: 3, today: 4,
+    last: { id: 31, ts: now - 1200, who: 'Марко', text: '@me глянь реліз', media: '' } }]
+  let sched = [{ acc: 'work', chat: '555', name: 'Андрій Клієнт', ids: [40], at: now + 86400, text: 'Добрий ранок! Нагадую про КП', files: [] }]
+  engine(on, submitted)
+  on('process.run', ((_: any, e: any) => {
+    runs.push(e.argv)
+    const a = e.argv.map(String)
+    const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '' } })
+    if (a[0].endsWith('uv') && a[1] === '--version') return ok('uv 0.9')
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'dash') {
+      return ok(JSON.stringify(dashOf('all', now, waiting, { follow, mentions, chats, unread: { personal: 2 }, stats: { sent: 5, answered: 2, rt_today: 900, rt_week: 600, waiting: 1 } })))
+    }
+    if (a[2]?.endsWith('tgwork.py') && a[3] === 'search') {
+      return ok(JSON.stringify([{ ck: 'personal:61204310', acc: 'personal', id: 61204310, name: 'Олена Коваль', kind: 'dm', scope: 'job', username: null,
+        msg: { id: 70, ts: now - 7200, who: 'Олена Коваль', text: 'форми логіну на тестовому стенді', media: '', out: false } }]))
+    }
+    if (a.includes('scheduled')) return ok(JSON.stringify(sched))
+    if (a.includes('unschedule')) { sched = []; return ok('cancelled [40]') }
+    if (a.includes('accounts')) return ok(JSON.stringify([{ name: 'personal', label: 'особистий', scope: '', session: true }, { name: 'work', label: 'робочий', scope: 'studio', session: true }]))
+    return ok('')
+  }) as any)
+  await $.session.start({ cwd: '/home/user', surface: 'terminal', isInteractive: true })
+  await ($ as any).command.run({ command: 'tg-desk', args: '' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'dash-sync' })
+
+  // overview: four sections, the day in one line, the account strip
+  for (const h of [/ЧЕКАЮТЬ НА ТЕБЕ/, /Я ЧЕКАЮ ВІДПОВІДІ/, /ЗГАДКИ/, /ЗАПЛАНОВАНО/]) expect(await ui.find({ type: 'Text', text: h })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /Сьогодні відповів/ }))?.text).toMatch(/відповів у 2 чатах, надіслав 5, відповідь за ~15 хв/)
+  expect(await ui.find({ type: 'Button', text: /особистий · 2 нових/ })).toBeDefined()
+
+  // «я чекаю»: a reminder is drafted by Claude
+  await ui.press({ key: 'tab-follow' })
+  await ui.press({ key: 'fw-ping-work:555' })
+  expect(submitted.at(-1)).toMatch(/драфт нагадування.*Андрій Клієнт.*акаунт work, chat 555.*КП.*лише після мого погодження/s)
+
+  // a scheduled message: «Скасувати» asks first, then tg.py unschedule
+  await ui.press({ key: 'tab-scheduled' })
+  await ui.press({ key: 'sc-cancel-s-work-40' })
+  expect(runs.some(r => r.includes('unschedule'))).toBe(false)
+  expect(await ui.find({ type: 'Text', text: /Скасувати це повідомлення для Андрій Клієнт/ })).toBeDefined()
+  await ui.press({ key: 'sc-yes-s-work-40' })
+  expect(runs.some(r => r.includes('unschedule') && r.includes('555') && r.includes('40'))).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /Нічого не заплановано/ })).toBeDefined()
+
+  // a template, then a draft from it for a waiting chat: sent only on «Надіслати», verbatim, as a reply
+  await ui.press({ key: 'tab-templates' })
+  await ui.input({ key: 'tpl-title', text: 'Гляну', kind: 'change' })
+  await ui.input({ key: 'tpl-text', text: "{ім'я}, гляну сьогодні й відпишу", kind: 'submit' })
+  expect(await ui.find({ type: 'Text', text: /^Гляну$/ })).toBeDefined()
+  await ui.press({ key: 'tab-wait' })
+  await ui.press({ key: 'tpl-w-personal:61204310' })
+  const tid = ((await ui.find({ type: 'Select' })) as any)?.props?.options?.[0]?.value
+  await ui.select({ key: 'pick-w-personal:61204310', value: tid })
+  expect(await ui.find({ type: 'Text', text: /Олена, гляну сьогодні й відпишу/ })).toBeDefined()
+  const sendBtn: any = await ui.find({ type: 'Button', text: /^Надіслати$/ })
+  await ui.press({ key: String(sendBtn?.key ?? sendBtn?.props?.key) })
+  expect(submitted.at(-1)).toMatch(/Надсилай драфт для Олена Коваль.*шаблон.*акаунт personal, chat 61204310, реплаєм на повідомлення 77.*рівно так:\nОлена, гляну сьогодні й відпишу/s)
+  await $.tool.call({ tool: 'Bash', command: 'uv run python tg.py --acc personal send 61204310 --reply-to 77 --text "x"' } as any)
+
+  // search over the local copy
+  await ui.press({ key: 'tab-search' })
+  await ui.input({ key: 'dash-q', text: 'форми', kind: 'submit' })
+  expect(runs.some(r => r.includes('search') && r.includes('форми') && r.includes('--literal'))).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /форми логіну на тестовому стенді/ })).toBeDefined()
+
+  // a chat's quick action: mark read clears its unread pill
+  await ui.press({ key: 'tab-chats' })
+  expect(await ui.find({ type: 'Text', text: /^ 3 $/ })).toBeDefined()
+  await ui.press({ key: 'ch-t-personal:-100900' })
+  await ui.press({ key: 'ch-read-personal:-100900' })
+  expect(runs.some(r => r.includes('mark-read') && r.includes('-100900'))).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /^ 3 $/ })).toBeUndefined()
   await ui.unmount()
 })

@@ -1,9 +1,26 @@
 #!/usr/bin/env bash
-# Opens a draft's attachment on the desktop with its default app: Windows from WSL,
-# macOS, or Linux (xdg-open). Under WSL, set TG_DRAFT_BROWSER (e.g. "chrome", "firefox")
-# to open viewable types (images, PDF, video, audio, text) in that browser instead.
+# Opens a draft's attachment on the desktop with its default app, or a link (tg://, https://) in the app
+# that handles it (the Telegram app for tg://): Windows from WSL, macOS, or Linux (xdg-open).
+# Under WSL, set TG_DRAFT_BROWSER (e.g. "chrome", "firefox") to open viewable files
+# (images, PDF, video, audio, text) in that browser instead.
 set -euo pipefail
-f="$1"
+f="${1:-}"
+if [[ "$f" =~ ^[a-zA-Z][a-zA-Z0-9+.-]*: ]]; then
+  # a link: only tg:, http: and https: are handed on
+  case "${f%%:*}" in tg|http|https) ;; *) echo "not a link this opens: $f" >&2; exit 2 ;; esac
+  if command -v wslpath >/dev/null 2>&1; then
+    ps="$(command -v powershell.exe || echo /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe)"
+    url="${f//\'/\'\'}"
+    "$ps" -NoProfile -Command "Start-Process '$url'" >/dev/null 2>&1
+  elif [ "$(uname -s)" = Darwin ]; then
+    open "$f"
+  elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$f" >/dev/null 2>&1 &
+  else
+    echo "no way to open links here (need WSL, macOS open or xdg-open)" >&2; exit 3
+  fi
+  exit 0
+fi
 [ -f "$f" ] || { echo "no such file: $f" >&2; exit 2; }
 if command -v wslpath >/dev/null 2>&1; then
   win="$(wslpath -w "$f")"

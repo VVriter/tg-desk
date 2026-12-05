@@ -8,7 +8,7 @@ Answer Telegram from Claude Code. Claude reads the chat and writes the reply, yo
 
 ## What you get
 
-- **An inbox** of the work chats that wait for your answer. Per chat: ask for a draft, put a like, hide it, or get reminded tomorrow.
+- **A dashboard** of your work Telegram: who waits for your answer, whom you wait for, mentions, scheduled messages, every work chat, search and reply templates. Details below.
 - **A draft, drawn like Telegram:** the last messages of the chat, the reply quote, your message, attachments, a translation under a draft in another language.
 - **Context.** Claude re-reads the chat (photos and voice messages too) and writes with what it already knows about your projects and tasks.
 - **Your decision.** Send, edit by hand, regenerate with a note, or cancel. Hotkeys 1 to 4. Send now, tonight, or on the next working day at 10:00.
@@ -29,6 +29,23 @@ The repository has two parts:
 2. Claude reads the chat with `tg.py`, writes a draft and shows it in the pane.
 3. You press a button. The press reaches Claude as your own prompt.
 4. On **Send**, Claude re-reads the chat and runs `tg.py send`. The pane marks the draft as sent.
+
+## Dashboard
+
+With no draft on screen, `/tg-desk` opens the dashboard. On top: your accounts (a green dot when the session works, how many chats have new messages, a press opens account management), today's numbers (chats answered, messages sent, the median time to answer) and a sync button.
+
+| Tab | What it shows | Quick actions |
+| --- | --- | --- |
+| Огляд (Overview) | the top three of each list below | Draft, Remind, Open |
+| Чекають (Waiting) | chats where someone waits for your answer | Draft reply, Template, 👍, Not needed, Remind tomorrow, ☆ important |
+| Я чекаю (I'm waiting) | direct chats where you asked something and got no answer for a day or more | Remind (Claude drafts a nudge), Template, Later, Not waiting, Open in Telegram |
+| Згадки (Mentions) | @mentions and replies to you in groups, a week back | Reply in thread, Group digest, Seen, Open in Telegram |
+| Заплановано (Scheduled) | messages `tg.py` scheduled and has not sent yet | Send now, Cancel (both ask first) |
+| Чати (Chats) | every work chat, newest first, with its unread count | Draft, Template, Digest, Mark read, Mute, Archive, Open in Telegram, ☆ |
+| Пошук (Search) | search over the local copy of the work chats (30 days); nothing goes to Telegram | Reply, Digest, Open in Telegram |
+| Шаблони (Templates) | your saved replies; `{ім'я}` becomes the person's first name | a template opens as a normal draft: edit, pick a time, press Send |
+
+A chat marked ☆ important sends a desktop notification as soon as something new comes in. Important chats and templates are kept by Claude Code across sessions. Quick actions that change something in Telegram (mark read, mute, archive) only touch your own view of the chat; nothing is ever sent without a draft you approved.
 
 ## Install
 

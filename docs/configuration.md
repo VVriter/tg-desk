@@ -94,3 +94,7 @@ The same from the command line (`uv run -q --with "telethon>=1.40" --with qrcode
 | `account-add <name> [--label <text>] [--scope <scope>]` | A new account in `config.json`. |
 | `--acc <name> login --qr` | QR code in the terminal (black on white, half-block characters). |
 | `logout <name>` / `account-remove <name>` | End the session and delete its file / also remove the account. |
+
+## Dashboard data
+
+The dashboard needs no extra configuration: it reads the same local copy (`tgwork.py dash`) and the send journal of `tg.py` (`tg.py scheduled`). Important (☆) chats and reply templates live in Claude Code's plugin store, not in `config.json`. "Open in Telegram" hands a `tg://` link to `plugin/bin/open.sh` (Windows from WSL, macOS `open`, Linux `xdg-open`).
